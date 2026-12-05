@@ -339,4 +339,44 @@
     </div>`;
     return h;
   };
+
+  window.runEvals = async function () {
+    S.evalsLoading = true;
+    render();
+    try {
+      S.evalsReport = await api('/evals/summary');
+      toast('RAG, ML & Guardrail benchmarks updated.');
+    } catch (e) {}
+    S.evalsLoading = false;
+    render();
+  };
+
+  window.evalsV = function () {
+    const r = S.evalsReport;
+    if (!r && !S.evalsLoading) {
+      setTimeout(() => { if (!S.evalsReport && !S.evalsLoading) window.runEvals(); }, 10);
+    }
+    if (!r) {
+      return `<div class="top"><div><h1>GenAI &amp; ML Evaluations</h1><p>RAG retrieval quality, 24-series forecasting backtests, and safety guardrails</p></div>` +
+        `<button class="btn pri" onclick="runEvals()" disabled>Running benchmark...</button></div><div class="card">Evaluating ChromaDB RAG, 24 SKU-branch backtests, and guardrails...</div>`;
+    }
+    const rag = r.rag, fc = r.forecasting, gd = r.guardrails;
+    const wins = Object.entries(fc.model_wins || {}).map(([m, c]) => `<span class="tag t-teal" style="margin-right:6px">${m}: ${c} series</span>`).join('');
+    const ragRows = (rag.cases || []).map(c =>
+      `<tr><td>${c.query}</td><td>${c.expected_sources.join(', ')}</td><td>${c.retrieved_sources.join(', ')}</td><td><span class="tag ${c.hit ? 't-teal' : 't-red'}">${c.hit ? 'Hit' : 'Miss'}</span></td><td>${c.reciprocal_rank}</td><td>${c.top_score}</td></tr>`
+    ).join('');
+    const fcRows = (fc.scorecard || []).map(x =>
+      `<tr><td>${x.product}</td><td>${x.branch}</td><td><b>${x.selected_model}</b></td><td>${x.mae}</td><td>${x.rmse}</td><td>${x.wape}%</td><td>${x.forecast_7d}</td><td>${x.ci_90_7d[0]}–${x.ci_90_7d[1]}</td></tr>`
+    ).join('');
+    const gdTags = (gd.checks || []).map(c => `<span class="tag ${c.passed ? 't-teal' : 't-red'}" style="margin:0 6px 6px 0">${c.passed ? '✓' : '✗'} ${c.name}</span>`).join('');
+    return `<div class="top"><div><h1>GenAI &amp; ML Evaluations</h1><p>RAG (${rag.backend}), ${fc.series_evaluated}-series 14d holdout ML backtest, and numeric guardrails</p></div>` +
+      `<button class="btn pri" onclick="runEvals()" ${S.evalsLoading ? 'disabled' : ''}>${S.evalsLoading ? 'Running...' : 'Re-run benchmark'}</button></div>` +
+      `<div class="grid g4"><div class="card kpi"><b>${(rag.hit_at_k * 100).toFixed(0)}%</b><span>RAG Hit@${rag.k} (${rag.num_queries} queries)</span></div>` +
+      `<div class="card kpi"><b>${rag.mrr}</b><span>RAG Mean Reciprocal Rank</span></div>` +
+      `<div class="card kpi"><b>${fc.mean_wape}%</b><span>Mean 14d Backtest WAPE</span></div>` +
+      `<div class="card kpi"><b style="color:var(--teal)">${gd.passed}/${gd.total}</b><span>Guardrail checks passed</span></div></div>` +
+      `<div class="card" style="margin-top:14px"><h3>Model Win Distribution &amp; Guardrails</h3><div style="margin-bottom:8px">${wins}</div><div>${gdTags}</div></div>` +
+      `<div class="card scroll" style="margin-top:14px"><h3>RAG Retrieval Quality (${rag.backend}, ${rag.chunks_indexed} chunks)</h3><table><tr><th>Query</th><th>Expected</th><th>Retrieved (Top-${rag.k})</th><th>Hit</th><th>MRR</th><th>Top Score</th></tr>${ragRows}</table></div>` +
+      `<div class="card scroll" style="margin-top:14px"><h3>Cross-SKU ML Backtest Scorecard (${fc.series_evaluated} series · Mean MAE ${fc.mean_mae})</h3><table><tr><th>Product</th><th>Branch</th><th>Selected Model</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>7d Forecast</th><th>90% CI</th></tr>${fcRows}</table></div>`;
+  };
 })();

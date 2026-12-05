@@ -153,3 +153,23 @@ def test_dataset_endpoints(client):
     s = client.get("/dataset/summary", headers=mgr)
     assert s.status_code == 200
     assert s.json()["ready"] and s.json()["total_sales_rows"] == 9360
+
+
+def test_evals_suite_and_rbac(client):
+    mgr, fin, staff = login(client, "karthika"), login(client, "meera"), login(client, "ravi")
+    assert client.get("/evals/summary", headers=staff).status_code == 403
+    assert client.get("/evals/summary", headers=fin).status_code == 200
+
+    rep = client.get("/evals/summary", headers=mgr).json()
+    rag = rep["rag"]
+    assert rag["backend"].startswith("chromadb+")
+    assert rag["hit_at_k"] >= 0.75
+    assert rag["mrr"] >= 0.6
+
+    fc = rep["forecasting"]
+    assert fc["series_evaluated"] == 24
+    assert fc["mean_wape"] < 20.0
+    assert len(fc["scorecard"]) == 24
+
+    gd = rep["guardrails"]
+    assert gd["pass_rate"] == 1.0

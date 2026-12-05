@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, config as C, dataset, llm, planner
+from . import agent, assistant, config as C, dataset, evals, llm, planner
 from .db import (AgentRun, Audit, Base, Branch, Event, Inventory, Product, Proposal,
                  SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
 from .forecasting import clear_cache, get_forecast
@@ -350,6 +350,18 @@ def probe(perm: str, branch: Optional[str] = None, user=Depends(current_user), d
 def rag_search(q: str = Query(min_length=2, max_length=200), k: int = Query(3, ge=1, le=8), user=Depends(require("chat"))):
     st = store()
     return {"backend": st.backend, "query": q, "results": st.search(q, k)}
+
+
+@app.get("/evals/summary")
+def evals_summary(k: int = Query(3, ge=1, le=5), user=Depends(require("cost")), db=Depends(get_db)):
+    report = evals.run_all(db, k=k)
+    audit(
+        db,
+        user,
+        "evals run",
+        f"RAG Hit@{k}={report['rag']['hit_at_k']} MRR={report['rag']['mrr']} MeanWAPE={report['forecasting']['mean_wape']}%",
+    )
+    return report
 
 
 class Chat(BaseModel):
