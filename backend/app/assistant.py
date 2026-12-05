@@ -1,11 +1,18 @@
-"""Agentic AI Inventory Assistant powered by LangGraph + RBAC-filtered LangChain Tools + Conversation Memory.
+"""Agentic AI Inventory Assistant powered by a LangGraph ReAct Loop + RBAC-filtered LangChain Tools + Memory.
 
-Graph topology:
-  guardrail_in -> plan_tools -> execute_tools -> synthesize_answer -> guardrail_out -> END
-                                   ^ (multi-tool execution)
+Graph topology (iterative multi-hop ReAct):
+  guardrail_in -> reason_step --(tool call)--> act_step --(loop back)--> reason_step
+                       |                                                     |
+                    (blocked)                                         (final / max hops)
+                       v                                                     v
+                  guardrail_out <--------------------------------------- synthesize
+                       |
+                       v
+                      END
 
-Tools are strictly allow-listed per role and branch-scoped on the server.
-Conversation turns are stored in ChatMessage for multi-turn context resolution.
+Every tool call is filtered by server-side RBAC permissions and branch scope.
+When the local Transformers LLM is ready, `reason_step` drives JSON Thought/Action/Args selection;
+when the LLM is off or emits invalid JSON, deterministic intent planning guides the same ReAct loop.
 """
 import json
 import re
@@ -19,6 +26,8 @@ from .guardrails import check_input, mask_pii
 from .rag import store
 from .security import PERMS
 from .services import rows_with_forecast
+
+MAX_REACT_HOPS = 3
 
 
 def _branch(user, requested: str | None) -> str:
@@ -151,12 +160,12 @@ def langchain_tools(db, user):
         return call_tool("simulate_what_if", db, user, product=product, branch=branch, extra_uplift_pct=extra_uplift_pct)
 
     specs = {
-        "get_stock": (_stock, "Get current inventory shortages and surpluses (branch-scoped for staff)."),
-        "get_forecast": (_forecast, "Get 7-day ML demand forecast, accuracy WAPE, and drivers for a product and branch."),
-        "retrieve_policy": (_policy, "Retrieve retail inventory, transfer, supplier, and governance policy rules via vector RAG."),
-        "get_costs": (_costs, "Get executed spend, transfer savings, and pending projected cost (Manager/Finance only)."),
-        "get_proposals": (_proposals, "List latest agent replenishment proposals and approval status."),
-        "simulate_what_if": (_what_if, "Simulate an extra percentage demand uplift on a product and branch without changing DB."),
+        "get_stock": (_stock, "Get current inventory shortages and surpluses (args: branch, product)."),
+        "get_forecast": (_forecast, "Get 7-day ML demand forecast, accuracy WAPE, and drivers (args: product, branch)."),
+        "retrieve_policy": (_policy, "Retrieve retail inventory, transfer, supplier, and governance policies via vector RAG (args: query)."),
+        "get_costs": (_costs, "Get executed spend, transfer savings, and pending projected cost (no args)."),
+        "get_proposals": (_proposals, "List latest agent replenishment proposals and approval status (no args)."),
+        "simulate_what_if": (_what_if, "Simulate extra demand uplift % on a product and branch (args: product, branch, extra_uplift_pct)."),
     }
     return [
         StructuredTool.from_function(func=fn, name=name, description=desc)
@@ -193,6 +202,81 @@ def _extract_entities(msg: str, history: list[dict], user) -> tuple[str, str, fl
     return branch or "Delhi", product or "Headphones", pct
 
 
+def _deterministic_queue(msg: str, branch: str, product: str, uplift_pct: float | None) -> list[dict]:
+    m = msg.lower()
+    calls: list[dict] = []
+    if re.search(r"cost|price|saving|spend|budget|expense|rs|₹", m):
+        calls.append({"tool": "get_costs", "args": {}, "thought": "User asked about costs/spend; checking cost ledger."})
+    if re.search(r"what[- ]?if|simulat|uplift|spike|if demand rises", m):
+        calls.append({"tool": "simulate_what_if", "args": {"product": product, "branch": branch, "extra_uplift_pct": uplift_pct or 25.0},
+                      "thought": f"Simulating +{uplift_pct or 25:.0f}% demand scenario for {product} at {branch}."})
+    if re.search(r"proposal|recommend|pending|approv|plan", m):
+        calls.append({"tool": "get_proposals", "args": {}, "thought": "Checking current replenishment proposals."})
+    if re.search(r"policy|safety|supplier|lead time|moq|minimum|transfer|purchase|buy|approval|why|rule|sla", m):
+        calls.append({"tool": "retrieve_policy", "args": {"query": msg}, "thought": "Searching policy SOPs in ChromaDB vector RAG."})
+    if re.search(r"short|low|stock|surplus|excess|inventory|cover", m):
+        calls.append({"tool": "get_stock", "args": {"branch": branch if branch in msg.title() else None},
+                      "thought": "Checking live inventory shortages and surplus across branches."})
+    if re.search(r"forecast|demand|event|model|wape|mae|accuracy|trend", m):
+        calls.append({"tool": "get_forecast", "args": {"product": product, "branch": branch},
+                      "thought": f"Retrieving 7-day ML forecast and backtest accuracy for {product} at {branch}."})
+    if not calls:
+        calls.append({"tool": "get_forecast", "args": {"product": product, "branch": branch},
+                      "thought": f"Fetching ML forecast for {product} at {branch}."})
+        if any(w in m for w in ("delhi", "headphone", "short", "stock", "branch")):
+            calls.append({"tool": "get_stock", "args": {"branch": branch}, "thought": f"Checking {branch} stock position."})
+    seen, unique = set(), []
+    for c in calls:
+        if c["tool"] not in seen:
+            seen.add(c["tool"])
+            unique.append(c)
+    return unique[:MAX_REACT_HOPS]
+
+
+def _parse_llm_react_json(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    m = re.search(r"\{.*\}", raw, re.S)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+        if isinstance(obj, dict) and "action" in obj:
+            return obj
+    except Exception:
+        return None
+    return None
+
+
+def _sanitize_args(tool_name: str, args: dict | None, branch: str, product: str, uplift_pct: float | None, msg: str, user) -> dict:
+    a = dict(args or {})
+    if tool_name == "get_stock":
+        b = a.get("branch")
+        if user.role == "staff":
+            b = user.branch
+        elif b not in C.BRANCHES:
+            b = None
+        p = a.get("product") if a.get("product") in C.PRODUCTS else None
+        return {"branch": b, "product": p}
+    if tool_name == "get_forecast":
+        b = _branch(user, a.get("branch") or branch)
+        p = _product(a.get("product") or product)
+        return {"product": p, "branch": b}
+    if tool_name == "retrieve_policy":
+        q = str(a.get("query") or msg).strip()[:200]
+        return {"query": q}
+    if tool_name == "simulate_what_if":
+        b = _branch(user, a.get("branch") or branch)
+        p = _product(a.get("product") or product)
+        try:
+            pct = float(a.get("extra_uplift_pct") if a.get("extra_uplift_pct") is not None else (uplift_pct or 25.0))
+        except (TypeError, ValueError):
+            pct = uplift_pct or 25.0
+        pct = max(1.0, min(200.0, pct))
+        return {"product": p, "branch": b, "extra_uplift_pct": pct}
+    return {}
+
+
 class AssistantState(TypedDict, total=False):
     msg: str
     session_id: str
@@ -200,66 +284,16 @@ class AssistantState(TypedDict, total=False):
     branch: str
     product: str
     uplift_pct: float | None
-    planned_tools: list
+    hop: int
+    next_call: dict | None
+    done_reasoning: bool
+    react_trace: list
     tools_used: list
     sources: list
     facts: list
     answer: str
     blocked: bool
     engine: str
-
-
-def _plan_with_llm_or_rules(msg: str, history: list[dict], branch: str, product: str, uplift_pct: float | None, allowed: list[str]) -> list[dict]:
-    m = msg.lower()
-    calls: list[dict] = []
-
-    if re.search(r"cost|price|saving|spend|budget|expense|rs|₹", m):
-        calls.append({"tool": "get_costs", "args": {}})
-    if re.search(r"what[- ]?if|simulat|uplift|spike|if demand rises", m):
-        calls.append({"tool": "simulate_what_if", "args": {"product": product, "branch": branch, "extra_uplift_pct": uplift_pct or 25.0}})
-    if re.search(r"proposal|recommend|pending|approv|plan", m):
-        calls.append({"tool": "get_proposals", "args": {}})
-    if re.search(r"policy|safety|supplier|lead time|moq|minimum|transfer|purchase|buy|approval|why|rule|sla", m):
-        calls.append({"tool": "retrieve_policy", "args": {"query": msg}})
-    if re.search(r"short|low|stock|surplus|excess|inventory|cover", m):
-        calls.append({"tool": "get_stock", "args": {"branch": branch if branch in msg.title() else None}})
-    if re.search(r"forecast|demand|event|model|wape|mae|accuracy|trend", m):
-        calls.append({"tool": "get_forecast", "args": {"product": product, "branch": branch}})
-
-    # If the user asked a short follow-up or general question, let LLM plan tools or use smart default
-    if not calls and llm.enabled() and llm.status()["ready"]:
-        hist_txt = "\n".join(f"{h['role']}: {h['content']}" for h in history[-4:])
-        prompt = (
-            f"Allowed tools: {', '.join(allowed)}.\n"
-            f"Context entities: branch={branch}, product={product}.\n"
-            f"Recent chat:\n{hist_txt}\nUser question: {msg}\n"
-            'Respond ONLY with a JSON list of up to 2 tool names, e.g. ["get_stock", "retrieve_policy"].'
-        )
-        raw = llm.plan_tools("Select relevant inventory tools as a JSON list.", prompt, max_tokens=60)
-        if raw:
-            try:
-                parsed = json.loads(re.search(r"\[.*?\]", raw, re.S).group(0))
-                for tname in parsed[:2]:
-                    if tname in allowed:
-                        args = {"query": msg} if tname == "retrieve_policy" else (
-                            {"product": product, "branch": branch} if tname in ("get_forecast", "simulate_what_if") else {}
-                        )
-                        calls.append({"tool": tname, "args": args})
-            except Exception:
-                pass
-
-    if not calls:
-        calls.append({"tool": "get_forecast", "args": {"product": product, "branch": branch}})
-        if any(w in m for w in ("delhi", "headphone", "short", "stock", "branch")):
-            calls.append({"tool": "get_stock", "args": {"branch": branch}})
-
-    # Deduplicate preserving order
-    seen, unique = set(), []
-    for c in calls:
-        if c["tool"] not in seen:
-            seen.add(c["tool"])
-            unique.append(c)
-    return unique[:3]
 
 
 def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
@@ -272,38 +306,130 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
             audit(db, user, "blocked: prompt injection guard", s["msg"][:200], False)
             return {"blocked": True, "tools_used": ["guardrail"], "sources": [], "answer": f"I can't act on that. {reason}"}
         branch, product, pct = _extract_entities(s["msg"], history, user)
-        return {"blocked": False, "branch": branch, "product": product, "uplift_pct": pct, "history": history}
+        return {
+            "blocked": False,
+            "branch": branch,
+            "product": product,
+            "uplift_pct": pct,
+            "history": history,
+            "hop": 0,
+            "done_reasoning": False,
+            "react_trace": [],
+        }
 
-    def plan_tools_node(s: AssistantState):
-        calls = _plan_with_llm_or_rules(s["msg"], s.get("history", []), s["branch"], s["product"], s.get("uplift_pct"), list(lc_tools.keys()))
-        return {"planned_tools": calls}
+    def reason_step(s: AssistantState):
+        hop = s.get("hop", 0)
+        trace = list(s.get("react_trace", []))
+        used = list(s.get("tools_used", []))
 
-    def execute_tools_node(s: AssistantState):
-        used, sources, facts = [], [], []
-        for call in s.get("planned_tools", []):
-            name, args = call["tool"], call.get("args", {})
-            if name not in TOOLS:
-                continue
-            perm = TOOLS[name][0]
-            if perm not in PERMS[user.role]:
-                used.append("rbac_check")
-                audit(db, user, f"blocked: assistant {name}", s["msg"][:200], False)
-                return {
-                    "blocked": True,
-                    "tools_used": used,
-                    "sources": [],
-                    "answer": "Access denied. Cost data is visible to the Operations Manager and Finance users only."
-                    if name == "get_costs" else f"Access denied: your role cannot use {name}.",
-                }
-            used.append(name)
-            res = lc_tools[name].invoke(args) if name in lc_tools else call_tool(name, db, user, **args)
-            if name == "retrieve_policy":
-                for doc in res:
-                    sources.append(doc["source"])
-                facts.append(" ".join(f"[{d['source']}] {d['text']}" for d in res) or "No matching policy found.")
-            else:
-                facts.append(str(res))
-        return {"tools_used": used, "sources": sorted(set(sources)), "facts": facts}
+        # Hard RBAC check if staff explicitly asks for cost data
+        if hop == 0 and re.search(r"cost|price|saving|spend|budget|expense|rs|₹", s["msg"].lower()) and "cost" not in PERMS[user.role]:
+            audit(db, user, "blocked: assistant get_costs", s["msg"][:200], False)
+            return {
+                "blocked": True,
+                "done_reasoning": True,
+                "tools_used": used + ["rbac_check"],
+                "sources": [],
+                "answer": "Access denied. Cost data is visible to the Operations Manager and Finance users only.",
+                "react_trace": trace + [{"hop": 1, "mode": "rbac-guard", "thought": "User requested restricted cost figures.", "action": "rbac_check", "args": {}, "observation": "403 Access denied"}],
+            }
+
+        if hop >= MAX_REACT_HOPS:
+            return {"done_reasoning": True, "next_call": None}
+
+        # Try native LLM ReAct tool-calling decision when LLM is loaded and ready
+        llm_decision = None
+        if llm.enabled() and llm.status()["ready"] and hop < MAX_REACT_HOPS:
+            obs_txt = "; ".join(f"{r['action']}: {r['observation'][:120]}" for r in trace) or "none"
+            allowed_names = ", ".join(lc_tools.keys())
+            sys_p = (
+                f"Pick one tool from [{allowed_names}] or 'final'. "
+                'Reply ONLY JSON: {"thought":"short","action":"tool_or_final","args":{}}'
+            )
+            usr_p = f"Q: {s['msg']}\nDefaults: branch={s['branch']}, product={s['product']}\nObs: {obs_txt}"
+            raw = llm.plan_tools(sys_p, usr_p, max_tokens=55)
+            parsed = _parse_llm_react_json(raw)
+            if parsed:
+                act = str(parsed.get("action", "")).strip()
+                thought = str(parsed.get("thought") or "Planning next step with LLM.").strip()[:200]
+                if act == "final" and trace:
+                    return {
+                        "done_reasoning": True,
+                        "next_call": None,
+                        "react_trace": trace + [{"hop": hop + 1, "mode": "llm-react", "thought": thought, "action": "final", "args": {}, "observation": "Ready to synthesize answer."}],
+                    }
+                if act in TOOLS and act not in used:
+                    llm_decision = {
+                        "tool": act,
+                        "args": _sanitize_args(act, parsed.get("args"), s["branch"], s["product"], s.get("uplift_pct"), s["msg"], user),
+                        "thought": thought,
+                        "mode": "llm-react",
+                    }
+
+        if llm_decision is not None:
+            return {"done_reasoning": False, "next_call": llm_decision}
+
+        # Deterministic ReAct fallback for remaining intents (or when LLM is off/warming up)
+        queue = _deterministic_queue(s["msg"], s["branch"], s["product"], s.get("uplift_pct"))
+        pending = [c for c in queue if c["tool"] not in used]
+        if not pending:
+            return {"done_reasoning": True, "next_call": None}
+        nxt = dict(pending[0])
+        nxt["mode"] = "deterministic-react"
+        return {"done_reasoning": False, "next_call": nxt}
+
+    def act_step(s: AssistantState):
+        call = s.get("next_call")
+        if not call:
+            return {"done_reasoning": True}
+        name = call["tool"]
+        args = call.get("args", {})
+        mode = call.get("mode", "deterministic-react")
+        thought = call.get("thought", f"Calling {name}")
+        used = list(s.get("tools_used", []))
+        sources = list(s.get("sources", []))
+        facts = list(s.get("facts", []))
+        trace = list(s.get("react_trace", []))
+        hop = s.get("hop", 0) + 1
+
+        perm = TOOLS[name][0]
+        if perm not in PERMS[user.role]:
+            audit(db, user, f"blocked: assistant {name}", s["msg"][:200], False)
+            return {
+                "blocked": True,
+                "done_reasoning": True,
+                "tools_used": used + ["rbac_check"],
+                "sources": [],
+                "answer": "Access denied. Cost data is visible to the Operations Manager and Finance users only."
+                if name == "get_costs" else f"Access denied: your role cannot use {name}.",
+                "react_trace": trace + [{"hop": hop, "mode": mode, "thought": thought, "action": name, "args": args, "observation": "403 Access denied"}],
+            }
+
+        res = lc_tools[name].invoke(args) if name in lc_tools else call_tool(name, db, user, **args)
+        used.append(name)
+        if name == "retrieve_policy":
+            for doc in res:
+                sources.append(doc["source"])
+            obs = " ".join(f"[{d['source']}] {d['text']}" for d in res) or "No matching policy found."
+        else:
+            obs = str(res)
+        facts.append(obs)
+        trace.append({
+            "hop": hop,
+            "mode": mode,
+            "thought": thought,
+            "action": name,
+            "args": args,
+            "observation": obs[:320],
+        })
+        return {
+            "hop": hop,
+            "tools_used": used,
+            "sources": sorted(set(sources)),
+            "facts": facts,
+            "react_trace": trace,
+            "next_call": None,
+        }
 
     def synthesize_node(s: AssistantState):
         combined_facts = "\n".join(s.get("facts", []))
@@ -320,6 +446,7 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
 
     def guardrail_out(s: AssistantState):
         ans = mask_pii(s.get("answer", ""))
+        trace = s.get("react_trace", [])
         db.add(ChatMessage(session_id=session_id, username=user.username, role="user", content=s["msg"]))
         db.add(ChatMessage(
             session_id=session_id,
@@ -328,6 +455,7 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
             content=ans,
             tools_json=json.dumps(s.get("tools_used", [])),
             sources_json=json.dumps(s.get("sources", [])),
+            trace_json=json.dumps(trace),
             blocked=bool(s.get("blocked", False)),
         ))
         if not s.get("blocked", False):
@@ -336,40 +464,57 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
             db.commit()
         return {"answer": ans}
 
-    init: AssistantState = {"msg": msg, "session_id": session_id, "blocked": False, "tools_used": [], "sources": [], "facts": []}
+    init: AssistantState = {
+        "msg": msg, "session_id": session_id, "blocked": False,
+        "tools_used": [], "sources": [], "facts": [], "react_trace": [], "hop": 0,
+    }
     try:
         from langgraph.graph import END, StateGraph
 
         g = StateGraph(AssistantState)
         g.add_node("guardrail_in", guardrail_in)
-        g.add_node("plan_tools", plan_tools_node)
-        g.add_node("execute_tools", execute_tools_node)
+        g.add_node("reason_step", reason_step)
+        g.add_node("act_step", act_step)
         g.add_node("synthesize", synthesize_node)
         g.add_node("guardrail_out", guardrail_out)
+
         g.set_entry_point("guardrail_in")
-        g.add_conditional_edges("guardrail_in", lambda s: "guardrail_out" if s.get("blocked") else "plan_tools",
-                                {"guardrail_out": "guardrail_out", "plan_tools": "plan_tools"})
-        g.add_edge("plan_tools", "execute_tools")
-        g.add_conditional_edges("execute_tools", lambda s: "guardrail_out" if s.get("blocked") else "synthesize",
-                                {"guardrail_out": "guardrail_out", "synthesize": "synthesize"})
+        g.add_conditional_edges(
+            "guardrail_in",
+            lambda s: "guardrail_out" if s.get("blocked") else "reason_step",
+            {"guardrail_out": "guardrail_out", "reason_step": "reason_step"},
+        )
+        g.add_conditional_edges(
+            "reason_step",
+            lambda s: "guardrail_out" if s.get("blocked") else ("synthesize" if s.get("done_reasoning") or not s.get("next_call") else "act_step"),
+            {"guardrail_out": "guardrail_out", "synthesize": "synthesize", "act_step": "act_step"},
+        )
+        g.add_conditional_edges(
+            "act_step",
+            lambda s: "guardrail_out" if s.get("blocked") else "reason_step",
+            {"guardrail_out": "guardrail_out", "reason_step": "reason_step"},
+        )
         g.add_edge("synthesize", "guardrail_out")
         g.add_edge("guardrail_out", END)
         out = g.compile().invoke(init)
-        engine = "langgraph"
+        engine = "langgraph-react"
     except ImportError:
         s = {**init, **guardrail_in(init)}
+        while not s.get("blocked"):
+            s = {**s, **reason_step(s)}
+            if s.get("blocked") or s.get("done_reasoning") or not s.get("next_call"):
+                break
+            s = {**s, **act_step(s)}
         if not s.get("blocked"):
-            s = {**s, **plan_tools_node(s)}
-            s = {**s, **execute_tools_node(s)}
-            if not s.get("blocked"):
-                s = {**s, **synthesize_node(s)}
+            s = {**s, **synthesize_node(s)}
         out = {**s, **guardrail_out(s)}
-        engine = "sequential"
+        engine = "sequential-react"
 
     return {
         "answer": out["answer"],
         "tools": out.get("tools_used", []),
         "sources": out.get("sources", []),
+        "react_trace": out.get("react_trace", []),
         "blocked": bool(out.get("blocked", False)),
         "engine": engine,
         "session_id": session_id,
@@ -394,6 +539,7 @@ def history_for_user(db, user, session_id: str = "default", limit: int = 30) -> 
             "content": r.content,
             "tools": json.loads(r.tools_json or "[]"),
             "sources": json.loads(r.sources_json or "[]"),
+            "react_trace": json.loads(r.trace_json or "[]"),
             "blocked": r.blocked,
             "ts": r.created_at.isoformat(),
         }

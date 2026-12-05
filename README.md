@@ -8,7 +8,7 @@ Multi-branch retail inventory intelligence platform powered by **ML Demand Forec
 
 - **Version Changelogs & Roadmap (`versions/`):**
   - Full 8-phase evolution plan: [`versions/ROADMAP.md`](versions/ROADMAP.md)
-  - Release notes per iteration: [`versions/version1.md`](versions/version1.md) (`v0.1`), [`versions/version2.md`](versions/version2.md) (`v0.2`), ...
+  - Release notes per iteration: [`versions/version1.md`](versions/version1.md) (`v0.1`), [`versions/version2.md`](versions/version2.md) (`v0.2`), [`versions/version3.md`](versions/version3.md) (`v0.3`), ...
 - **R&D Presentation (Root Folder):**
   - [`powerpoint_ppt(RND)/RETAIL DEMAND FORECAST AND REPLENISHMENT PLANNER.pdf`](powerpoint_ppt(RND)/RETAIL%20DEMAND%20FORECAST%20AND%20REPLENISHMENT%20PLANNER.pdf)
 - **System Architecture & Deployment Plan:**
@@ -73,7 +73,7 @@ Detailed updates for each phase live in [`versions/`](versions/) ([`versions/ROA
 |---|---|---|---|---|
 | **1** | `v0.1` | Role-First Workflow, RBAC MVP, Planner & Docker Baseline | Completed | [`versions/version1.md`](versions/version1.md) |
 | **2** | `v0.2` | 9,360-Row Dataset, ML Backtesting, ChromaDB RAG & LangGraph Core | Completed | [`versions/version2.md`](versions/version2.md) |
-| **3** | `v0.3` | Native LLM-Driven ReAct Tool Calling & Reasoning Trace | Planned | `versions/version3.md` |
+| **3** | `v0.3` | Native LLM-Driven ReAct Tool Calling & Reasoning Trace | Completed | [`versions/version3.md`](versions/version3.md) |
 | **4** | `v0.4` | GenAI & ML Evaluation Suite (RAG + Forecast Benchmarks) | Planned | `versions/version4.md` |
 | **5** | `v0.5` | Live CSV Dataset & Policy SOP Upload + Retraining | Planned | `versions/version5.md` |
 | **6** | `v0.6` | Pure API-Driven Frontend & Interactive What-If Simulator | Planned | `versions/version6.md` |

@@ -149,6 +149,7 @@ class ChatMessage(Base):
     content = Column(Text)
     tools_json = Column(Text, default="[]")
     sources_json = Column(Text, default="[]")
+    trace_json = Column(Text, default="[]")
     blocked = Column(Boolean, default=False)
     created_at = Column(DateTime, default=now)
 

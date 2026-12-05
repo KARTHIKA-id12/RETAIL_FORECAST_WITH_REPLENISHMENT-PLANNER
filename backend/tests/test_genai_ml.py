@@ -91,10 +91,12 @@ def test_langgraph_assistant_multi_tool_and_memory(client):
     )
     assert r1.status_code == 200
     d1 = r1.json()
-    assert d1["engine"] == "langgraph"
+    assert d1["engine"] == "langgraph-react"
     assert not d1["blocked"]
     assert "get_stock" in d1["tools"] and "get_forecast" in d1["tools"] and "retrieve_policy" in d1["tools"]
     assert d1["sources"]
+    assert len(d1["react_trace"]) == 3
+    assert all({"hop", "mode", "thought", "action", "args", "observation"} <= set(s) for s in d1["react_trace"])
 
     # Follow-up question relying on conversation memory (mentions no branch, inherits Delhi)
     r2 = client.post(
@@ -109,6 +111,41 @@ def test_langgraph_assistant_multi_tool_and_memory(client):
 
     hist = client.get("/assistant/history?session_id=s1", headers=mgr).json()
     assert len(hist["messages"]) == 4
+    assert len(hist["messages"][1]["react_trace"]) == 3
+
+
+def test_native_llm_react_loop_and_rbac(client, monkeypatch):
+    from app import llm
+
+    monkeypatch.setattr(C, "LLM_PROVIDER", "transformers")
+    monkeypatch.setattr(llm, "status", lambda: {"provider": "transformers", "model": "mock-qwen", "ready": True, "loading": False, "error": None})
+
+    calls = iter([
+        '{"thought": "Check Delhi Headphones stock first.", "action": "get_stock", "args": {"branch": "Delhi", "product": "Headphones"}}',
+        '{"thought": "Check transfer policy rules.", "action": "retrieve_policy", "args": {"query": "transfer safety stock"}}',
+        '{"thought": "Have enough observations.", "action": "final", "args": {}}',
+    ])
+    monkeypatch.setattr(llm, "plan_tools", lambda sys_p, usr_p, max_tokens=110: next(calls, '{"thought":"done","action":"final","args":{}}'))
+    monkeypatch.setattr(llm, "synthesize", lambda q, f, **kw: (None, False))
+
+    mgr = login(client, "karthika")
+    res = client.post("/assistant/chat", json={"message": "Tell me about Delhi Headphones", "session_id": "s_llm"}, headers=mgr)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["engine"] == "langgraph-react"
+    assert body["tools"] == ["get_stock", "retrieve_policy"]
+    assert [s["mode"] for s in body["react_trace"]] == ["llm-react", "llm-react", "llm-react"]
+    assert body["react_trace"][0]["action"] == "get_stock"
+    assert body["react_trace"][1]["action"] == "retrieve_policy"
+    assert body["react_trace"][2]["action"] == "final"
+
+    # Even if LLM attempts a restricted tool for staff, act_step blocks it via RBAC
+    monkeypatch.setattr(llm, "plan_tools", lambda sys_p, usr_p, max_tokens=110: '{"thought":"Check costs","action":"get_costs","args":{}}')
+    staff = login(client, "ravi")
+    blocked = client.post("/assistant/chat", json={"message": "Tell me branch summary", "session_id": "s_staff"}, headers=staff)
+    assert blocked.status_code == 200
+    assert blocked.json()["blocked"]
+    assert "Access denied" in blocked.json()["answer"]
 
 
 def test_dataset_endpoints(client):

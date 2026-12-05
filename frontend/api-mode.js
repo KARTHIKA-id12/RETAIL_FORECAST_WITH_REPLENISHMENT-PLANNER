@@ -113,6 +113,7 @@
             u: m.role === 'user' ? 1 : 0,
             x: m.content,
             t: m.role === 'assistant' ? (m.tools || []).concat((m.sources || []).map(x => 'doc: ' + x)) : undefined,
+            trace: m.react_trace || [],
           }));
           render();
         }
@@ -210,7 +211,7 @@
       const r = await api('/assistant/chat', { method: 'POST', body: { message: q, session_id: 'default' } });
       const badges = (r.tools || []).concat((r.sources || []).map(s => 'doc: ' + s));
       if (r.engine) badges.unshift('graph: ' + r.engine);
-      S.chat.push({ x: r.answer, t: badges });
+      S.chat.push({ x: r.answer, t: badges, trace: r.react_trace || [] });
     } catch (e) {
       S.chat.push({ x: 'The assistant could not answer that.', t: [] });
     }
@@ -297,9 +298,7 @@
     return h;
   };
 
-  const _ai = ai;
   ai = function () {
-    let h = _ai();
     const chips = [
       'Why is Delhi short on headphones?',
       'Check Delhi Headphones stock, forecast, and transfer policy',
@@ -307,8 +306,20 @@
       'Why transfer instead of purchase?',
       'What did we spend and save?',
     ];
-    h = h.replace(/<div class="chips">.*?<\/div>/s, `<div class="chips">${chips.map(q => `<button class="btn" onclick="ask('${q}')">${q}</button>`).join('')}</div>`);
-    return h;
+    const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const msgs = S.chat.map(m => {
+      const badges = m.t ? `<div style="margin-top:6px">${m.t.map(t => `<span class="tag t-blue">${esc(t)}</span> `).join('')}</div>` : '';
+      const trace = (m.trace && m.trace.length)
+        ? `<details style="margin-top:6px;font-size:12px"><summary style="cursor:pointer;color:var(--mute)">ReAct Reasoning Trace (${m.trace.length} step${m.trace.length > 1 ? 's' : ''})</summary>` +
+          m.trace.map(s => `<div style="margin-top:4px;padding:6px 8px;border-left:2px solid var(--teal);background:var(--card);border-radius:4px"><b>Hop ${s.hop}</b> <span class="tag t-amber">${esc(s.mode)}</span><br><i>Thought:</i> ${esc(s.thought)}<br><i>Action:</i> <code>${esc(s.action)}(${esc(JSON.stringify(s.args || {}))})</code><br><i>Observation:</i> ${esc(s.observation)}</div>`).join('') +
+          `</details>`
+        : '';
+      return `<div class="m ${m.u ? 'u' : ''}">${esc(m.x)}${badges}${trace}</div>`;
+    }).join('');
+    return `<div class="top"><div><h1>AI inventory assistant</h1><p>LangGraph ReAct agent with RBAC-filtered tools, ChromaDB RAG, and conversation memory</p></div></div>` +
+      `<div class="card"><div class="chat" id="chat"><div class="m">Hello. I can explain demand signals, simulate scenarios, and retrieve policy rules. What would you like to know?</div>${msgs}</div>` +
+      `<div class="chips">${chips.map(q => `<button class="btn" onclick="ask('${q}')">${q}</button>`).join('')}</div>` +
+      `<div style="display:flex;gap:8px;margin-top:10px"><input id="q" style="flex:1" placeholder="Ask about stock, demand, what-if scenarios, or policy" onkeydown="if(event.key=='Enter')ask()"><button class="btn pri" onclick="ask()">Send</button></div></div>`;
   };
 
   const _howV = howV;

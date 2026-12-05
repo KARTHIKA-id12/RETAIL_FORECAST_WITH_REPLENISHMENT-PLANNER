@@ -20,7 +20,7 @@ JWT_MINUTES = int(os.getenv("JWT_MINUTES", "480"))
 # Open-source LLM through Hugging Face Transformers, run locally. "none" turns the LLM off (rules only).
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "transformers")   # none | transformers
 LLM_MODEL = os.getenv("LLM_MODEL", "Qwen/Qwen2.5-0.5B-Instruct")  # any HF chat model
-LLM_MAX_NEW_TOKENS = int(os.getenv("LLM_MAX_NEW_TOKENS", "180"))
+LLM_MAX_NEW_TOKENS = int(os.getenv("LLM_MAX_NEW_TOKENS", "90"))
 LLM_PRELOAD = os.getenv("LLM_PRELOAD", "1") == "1"  # load the model in the background at start-up
 EMBED_MODEL = os.getenv("EMBED_MODEL", "sentence-transformers/all-MiniLM-L6-v2")  # open-source embeddings for RAG
 

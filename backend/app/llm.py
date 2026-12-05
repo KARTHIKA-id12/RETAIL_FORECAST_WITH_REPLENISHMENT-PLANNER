@@ -54,6 +54,8 @@ def _load():
                 pipe = pipeline("text-generation", model=C.LLM_MODEL, dtype="auto")
             except TypeError:
                 pipe = pipeline("text-generation", model=C.LLM_MODEL, torch_dtype="auto")
+        if getattr(pipe, "generation_config", None) is not None:
+            pipe.generation_config.max_length = None
         _state["pipe"] = pipe
         log.info("LLM ready: %s", C.LLM_MODEL)
     except Exception as e:
