@@ -1,20 +1,33 @@
-/* Connects the demo UI to the FastAPI backend. Loaded after the page script, it replaces the
-   in-browser simulation with real calls: login (JWT), snapshot, agent, approvals, assistant, audit. */
+/* Connects the StockSense UI to the FastAPI GenAI/ML backend:
+   JWT auth, real ML forecasting + backtest metrics, LangGraph agent runs, ChromaDB RAG,
+   multi-turn tool-calling assistant, approvals, audit log, and live AI telemetry. */
 (function () {
-  const API = window.API_URL; let TOKEN = null;
+  const API = window.API_URL;
+  let TOKEN = null;
   const ROLEMAP = { mgr: 'karthika', staff: 'ravi', fin: 'meera' };
   const RESTRICT = { mgr: 'mgr', manager: 'mgr', staff: 'staff', finance: 'fin' };
 
   async function api(path, opt = {}) {
     let r;
     try {
-      r = await fetch(API + path, { method: opt.method || 'GET',
+      r = await fetch(API + path, {
+        method: opt.method || 'GET',
         headers: { 'Content-Type': 'application/json', ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}) },
-        body: opt.body ? JSON.stringify(opt.body) : undefined });
-    } catch (e) { toast('Cannot reach the backend at ' + API); throw e; }
+        body: opt.body ? JSON.stringify(opt.body) : undefined,
+      });
+    } catch (e) {
+      toast('Cannot reach the backend at ' + API);
+      throw e;
+    }
     if (!r.ok) {
       const e = await r.json().catch(() => ({}));
-      toast(r.status === 403 ? 'Access denied: ' + (e.detail || 'forbidden') : (typeof e.detail === 'string' ? e.detail : 'Request failed'));
+      toast(
+        r.status === 403
+          ? 'Access denied: ' + (e.detail || 'forbidden')
+          : typeof e.detail === 'string'
+          ? e.detail
+          : 'Request failed'
+      );
       if (r.status === 403 && TOKEN) sync();
       throw e;
     }
@@ -22,21 +35,59 @@
   }
 
   const FCC = {};
-  const mapRec = p => ({ id: p.id, p: p.product, type: p.type, from: p.from_branch, to: p.to_branch, qty: p.qty, status: p.status, why: p.reason });
-  const mapX = t => ({ id: t.code, _id: t.id, p: t.product, type: t.type, from: t.from_branch, to: t.to_branch, qty: t.qty,
-                       cost: t.cost || 0, saved: t.saved || 0, st: t.status === 'received' ? 'Received' : 'In transit' });
+  const mapRec = p => ({
+    id: p.id, p: p.product, type: p.type, from: p.from_branch, to: p.to_branch,
+    qty: p.qty, status: p.status, why: p.reason,
+  });
+  const mapX = t => ({
+    id: t.code, _id: t.id, p: t.product, type: t.type, from: t.from_branch, to: t.to_branch,
+    qty: t.qty, cost: t.cost || 0, saved: t.saved || 0,
+    st: t.status === 'received' ? 'Received' : 'In transit',
+  });
+
+  async function refreshStatus() {
+    if (!TOKEN) return;
+    try {
+      const [aiSt, dsInfo] = await Promise.all([api('/ai/status'), api('/dataset/summary')]);
+      S.aiStatus = aiSt;
+      S.datasetInfo = dsInfo;
+      render();
+    } catch (e) {}
+  }
 
   async function sync() {
     const s = await api('/snapshot');
-    for (const p in D) for (const b of BR) D[p][b] = [0, 0, 0];
-    s.inventory.forEach(r => { D[r.product][r.branch] = [r.stock, r.pending, r.forecast]; });
+    if (Array.isArray(s.branches) && s.branches.length) {
+      BR.length = 0;
+      s.branches.forEach(b => BR.push(b));
+    }
+    if (Array.isArray(s.products)) {
+      s.products.forEach(pr => {
+        PR[pr.name] = { cost: pr.unit_cost || (PR[pr.name] ? PR[pr.name].cost : 1000), mrp: pr.mrp };
+        if (!D[pr.name]) D[pr.name] = {};
+        BR.forEach(b => { D[pr.name][b] = [0, 0, 0]; });
+      });
+    } else {
+      for (const p in D) for (const b of BR) D[p][b] = [0, 0, 0];
+    }
+    s.inventory.forEach(r => {
+      if (!D[r.product]) D[r.product] = {};
+      D[r.product][r.branch] = [r.stock, r.pending, r.forecast];
+    });
     S.events = s.events.map(e => ({ b: e.branch, n: e.name, u: e.uplift_pct, p: e.product }));
-    S.recs = s.proposals.map(mapRec); S.ran = S.recs.length > 0; S.stepIdx = S.ran ? STEPS.length : -1;
+    S.recs = s.proposals.map(mapRec);
+    S.ran = S.recs.length > 0 || !!s.last_run;
+    S.stepIdx = S.ran ? STEPS.length : -1;
+    S.execSummary = s.last_run && s.last_run.executive_summary ? s.last_run.executive_summary : '';
     S.xfers = s.transfers.map(mapX);
     Object.keys(FCC).forEach(k => delete FCC[k]);
     if (can('audit')) {
       const a = await api('/audit');
-      S.log = a.map(l => ({ t: l.ts.slice(11, 16), who: l.role, m: (l.allowed ? '' : 'Blocked: ') + l.action + (l.detail ? ' (' + l.detail + ')' : '') }));
+      S.log = a.map(l => ({
+        t: l.ts.slice(11, 16),
+        who: l.role,
+        m: (l.allowed ? '' : 'Blocked: ') + l.action + (l.detail ? ' (' + l.detail + ')' : ''),
+      }));
     }
     render();
   }
@@ -44,66 +95,237 @@
   signin = async function (r) {
     try {
       const res = await api('/auth/login', { method: 'POST', body: { username: ROLEMAP[r], password: 'demo123' } });
-      TOKEN = res.access_token; S.role = RESTRICT[res.role_name]; S.view = 'dash';
+      TOKEN = res.access_token;
+      S.role = RESTRICT[res.role_name];
+      S.view = 'dash';
+      S.chat = [];
       USERS[S.role].n = res.name;
-      if (res.branch) { S.br = res.branch; S.sp.b = res.branch; }
+      if (res.branch) {
+        S.br = res.branch;
+        S.sp.b = res.branch;
+      }
       await sync();
+      refreshStatus();
+      try {
+        const hist = await api('/assistant/history');
+        if (Array.isArray(hist.messages) && hist.messages.length) {
+          S.chat = hist.messages.map(m => ({
+            u: m.role === 'user' ? 1 : 0,
+            x: m.content,
+            t: m.role === 'assistant' ? (m.tools || []).concat((m.sources || []).map(x => 'doc: ' + x)) : undefined,
+          }));
+          render();
+        }
+      } catch (e) {}
     } catch (e) { /* toast already shown */ }
   };
-  signout = function () { TOKEN = null; S.role = null; render(); };
 
-  series = function (p, b) {   // real Holt-Winters forecast from the backend
+  signout = function () {
+    TOKEN = null;
+    S.role = null;
+    S.aiStatus = null;
+    S.datasetInfo = null;
+    S.chat = [];
+    render();
+  };
+
+  series = function (p, b) {
     const k = p + '|' + b, c = FCC[k];
     if (!c) {
       FCC[k] = { forecast: Array(7).fill(1), history: Array(14).fill(1), last_year: Array(7).fill(1) };
-      api(`/forecast?product=${p}&branch=${b}`).then(x => { FCC[k] = x; render(); }).catch(() => { delete FCC[k]; });
+      api(`/forecast?product=${encodeURIComponent(p)}&branch=${encodeURIComponent(b)}`)
+        .then(x => { FCC[k] = x; render(); })
+        .catch(() => { delete FCC[k]; });
     }
-    const x = FCC[k]; return { fc: x.forecast, hist: x.history, ly: x.last_year };
+    const x = FCC[k];
+    return { fc: x.forecast, hist: x.history, ly: x.last_year };
   };
 
   runAgent = async function () {
     if (!can('run')) return deny('run the agent');
-    S.ran = false; S.recs = [];
+    S.ran = false;
+    S.recs = [];
     const call = api('/agent/run', { method: 'POST' });
-    for (let i = 0; i < STEPS.length; i++) { S.stepIdx = i; render(); await new Promise(r => setTimeout(r, 300)); }
-    try { const r = await call; await sync(); toast(`Agent proposed ${r.proposals.length} actions (${r.engine})`); }
-    catch (e) { S.stepIdx = -1; render(); }
+    for (let i = 0; i < STEPS.length; i++) {
+      S.stepIdx = i;
+      render();
+      await new Promise(r => setTimeout(r, 220));
+    }
+    try {
+      const r = await call;
+      S.execSummary = r.executive_summary || '';
+      await sync();
+      refreshStatus();
+      toast(`LangGraph proposed ${r.proposals.length} actions (${r.engine}, ${r.rag_backend})`);
+    } catch (e) {
+      S.stepIdx = -1;
+      render();
+    }
   };
+
   decide = async function (id, ok) {
     if (!can('approve')) return deny('approve or reject plans');
-    try { await api(`/proposals/${id}/decision`, { method: 'POST', body: { approve: ok } }); toast(ok ? 'Approved. Inventory records updated.' : 'Rejected. Logged in the audit trail.'); await sync(); } catch (e) {}
-  };
-  recv = async function (i) {
-    try { await api(`/transfers/${S.xfers[i]._id}/receive`, { method: 'POST' }); toast('Stock updated'); await sync(); } catch (e) {}
-  };
-  addEv = async function () {
-    const n = document.getElementById('evn').value.trim() || 'Local event', u = +document.getElementById('evu').value || 0;
-    try { await api('/events', { method: 'POST', body: { branch: S.br, product: S.prod, name: n, uplift_pct: u } }); toast('Event added. Forecast updated.'); await sync(); } catch (e) {}
-  };
-  saveStock = async function () {
-    const v = document.getElementById('cnt').value, w = document.getElementById('why').value;
-    if (v === '') return toast('Enter the counted units.');
-    try { await api('/stock-counts', { method: 'POST', body: { branch: S.sp.b, product: S.sp.p, counted: +v, reason: w } }); toast('Stock updated. Re-run the agent for fresh advice.'); await sync(); } catch (e) {}
-  };
-  ask = async function (q) {
-    q = q || document.getElementById('q').value; if (!q.trim()) return;
-    S.chat.push({ u: 1, x: q }); render();
     try {
-      const r = await api('/assistant/chat', { method: 'POST', body: { message: q } });
-      S.chat.push({ x: r.answer, t: r.tools.concat(r.sources.map(s => 'doc: ' + s)) });
-    } catch (e) { S.chat.push({ x: 'The assistant could not answer that.', t: [] }); }
+      await api(`/proposals/${id}/decision`, { method: 'POST', body: { approve: ok } });
+      toast(ok ? 'Approved. Inventory records updated.' : 'Rejected. Logged in the audit trail.');
+      await sync();
+    } catch (e) {}
+  };
+
+  recv = async function (i) {
+    try {
+      await api(`/transfers/${S.xfers[i]._id}/receive`, { method: 'POST' });
+      toast('Stock updated');
+      await sync();
+    } catch (e) {}
+  };
+
+  addEv = async function () {
+    const n = document.getElementById('evn').value.trim() || 'Local event';
+    const u = +document.getElementById('evu').value || 0;
+    try {
+      await api('/events', { method: 'POST', body: { branch: S.br, product: S.prod, name: n, uplift_pct: u } });
+      toast('Event added. ML forecast updated.');
+      await sync();
+    } catch (e) {}
+  };
+
+  saveStock = async function () {
+    const v = document.getElementById('cnt').value;
+    const w = document.getElementById('why').value;
+    if (v === '') return toast('Enter the counted units.');
+    try {
+      await api('/stock-counts', { method: 'POST', body: { branch: S.sp.b, product: S.sp.p, counted: +v, reason: w } });
+      toast('Stock updated. Re-run the agent for fresh advice.');
+      await sync();
+    } catch (e) {}
+  };
+
+  ask = async function (q) {
+    q = q || document.getElementById('q').value;
+    if (!q.trim()) return;
+    S.chat.push({ u: 1, x: q });
+    render();
+    try {
+      const r = await api('/assistant/chat', { method: 'POST', body: { message: q, session_id: 'default' } });
+      const badges = (r.tools || []).concat((r.sources || []).map(s => 'doc: ' + s));
+      if (r.engine) badges.unshift('graph: ' + r.engine);
+      S.chat.push({ x: r.answer, t: badges });
+    } catch (e) {
+      S.chat.push({ x: 'The assistant could not answer that.', t: [] });
+    }
     render();
   };
-  tryAct = async function (k, l, b) {   // hits the real server-side permission checks
-    try { await api(`/rbac/probe/${k}` + (b ? `?branch=${b}` : '')); toast('Allowed: ' + l); } catch (e) {}
+
+  tryAct = async function (k, l, b) {
+    try {
+      await api(`/rbac/probe/${k}` + (b ? `?branch=${encodeURIComponent(b)}` : ''));
+      toast('Allowed: ' + l);
+    } catch (e) {}
     await sync();
   };
-  deny = function (a) { toast('Access denied: your role cannot ' + a + '.'); };
-  const _fcV = fcV;   // show the backend's real drivers and model name
+
+  deny = function (a) {
+    toast('Access denied: your role cannot ' + a + '.');
+  };
+
+  window.runRagSearch = async function () {
+    const inp = document.getElementById('ragq');
+    const out = document.getElementById('ragres');
+    if (!inp || !out || !inp.value.trim()) return;
+    out.innerHTML = '<small style="color:var(--mute)">Searching ChromaDB vector index...</small>';
+    try {
+      const r = await api(`/rag/search?q=${encodeURIComponent(inp.value.trim())}&k=3`);
+      out.innerHTML = `<div style="margin-bottom:6px"><span class="tag t-blue">${r.backend}</span></div>` +
+        r.results.map(d => `<div style="padding:8px;border:1px solid var(--line);border-radius:8px;margin-bottom:6px"><b>${d.source}</b> · <small style="color:var(--mute)">${d.section || ''} (score ${d.score})</small><div>${d.text}</div></div>`).join('');
+    } catch (e) {
+      out.innerHTML = '<small style="color:var(--red)">RAG query failed.</small>';
+    }
+  };
+
+  const _render = render;
+  render = function () {
+    _render();
+    if (!S.role || !S.aiStatus) return;
+    const m = document.getElementById('main');
+    if (!m) return;
+    const ai = S.aiStatus;
+    const llmLabel = ai.llm.provider === 'none'
+      ? 'Rules-only'
+      : `${(ai.llm.model || '').split('/').pop()} (${ai.llm.ready ? 'Ready' : ai.llm.loading ? 'Loading...' : 'Fallback'})`;
+    const dsRows = ai.dataset && ai.dataset.total_sales_rows ? `${ai.dataset.total_sales_rows.toLocaleString('en-IN')} sales rows` : 'Dataset ready';
+    const bar = document.createElement('div');
+    bar.className = 'card';
+    bar.style.cssText = 'padding:8px 14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px';
+    bar.innerHTML = `<span class="tag t-blue">Orchestration: ${ai.orchestration.engine}</span>`
+      + `<span class="tag t-teal">RAG: ${ai.rag.backend} (${ai.rag.chunks} chunks)</span>`
+      + `<span class="tag t-amber">LLM: ${llmLabel}</span>`
+      + `<span class="tag t-blue">Data: ${dsRows}</span>`;
+    if (m.children.length > 1) m.insertBefore(bar, m.children[1]);
+    else m.appendChild(bar);
+  };
+
+  const _fcV = fcV;
   fcV = function () {
-    let h = _fcV(); const x = FCC[S.prod + '|' + S.br];
-    if (x && x.drivers) h = h.replace(/<ul style="padding-left:18px;margin:0 0 10px">.*?<\/ul>/s,
-      `<ul style="padding-left:18px;margin:0 0 10px">${x.drivers.map(d => `<li>${d}</li>`).join('')}</ul><small style="color:var(--mute)">Model: ${x.model}</small>`);
+    let h = _fcV();
+    const x = FCC[S.prod + '|' + S.br];
+    if (x && x.drivers) {
+      const m = x.metrics || {};
+      const cands = x.candidates || {};
+      const lbRows = Object.keys(cands).map(k =>
+        `<tr><td><b>${k}</b>${k === x.model ? ' <span class="tag t-teal">selected</span>' : ''}</td><td>${cands[k].mae}</td><td>${cands[k].rmse}</td><td>${cands[k].wape}%</td></tr>`
+      ).join('');
+      const ciSum = x.lower_bound ? `${x.lower_bound.reduce((a, b) => a + b, 0)}–${x.upper_bound.reduce((a, b) => a + b, 0)}` : '—';
+      h = h.replace(
+        /<ul style="padding-left:18px;margin:0 0 10px">.*?<\/ul>/s,
+        `<ul style="padding-left:18px;margin:0 0 10px">${x.drivers.map(d => `<li>${d}</li>`).join('')}</ul>` +
+        `<div style="margin-bottom:10px;font-size:12px;color:var(--mute)">Model: <b>${x.model}</b> · 14d Backtest WAPE: <b>${m.wape ?? '—'}%</b> · MAE: <b>${m.mae ?? '—'}</b> · 90% CI (7d): <b>${ciSum}</b></div>`
+      );
+      if (lbRows) {
+        h += `<div class="card scroll" style="margin-top:14px"><h3>14-Day Holdout Backtest Model Comparison (${S.prod} at ${S.br})</h3><table><tr><th>Model</th><th>MAE</th><th>RMSE</th><th>WAPE</th></tr>${lbRows}</table></div>`;
+      }
+    }
+    return h;
+  };
+
+  const _recV = recV;
+  recV = function () {
+    let h = _recV();
+    if (S.execSummary && can('cost')) {
+      h = h.replace('<div class="grid g2">', `<div class="card" style="margin-bottom:14px;border-left:4px solid var(--blue)"><h3>LangGraph Executive Summary</h3><p style="margin:0">${S.execSummary}</p></div><div class="grid g2">`);
+    }
+    return h;
+  };
+
+  const _ai = ai;
+  ai = function () {
+    let h = _ai();
+    const chips = [
+      'Why is Delhi short on headphones?',
+      'Check Delhi Headphones stock, forecast, and transfer policy',
+      'What if Delhi Headphones demand rises 30%?',
+      'Why transfer instead of purchase?',
+      'What did we spend and save?',
+    ];
+    h = h.replace(/<div class="chips">.*?<\/div>/s, `<div class="chips">${chips.map(q => `<button class="btn" onclick="ask('${q}')">${q}</button>`).join('')}</div>`);
+    return h;
+  };
+
+  const _howV = howV;
+  howV = function () {
+    let h = _howV();
+    const ds = S.datasetInfo;
+    const dsHtml = ds && ds.ready
+      ? `<p style="margin:0 0 8px"><b>${ds.total_sales_rows.toLocaleString('en-IN')}</b> daily sales rows (${ds.date_range.start} to ${ds.date_range.end}) · <b>${ds.branches}</b> branches · <b>${ds.products}</b> products · <b>${ds.suppliers}</b> suppliers.</p>` +
+        Object.entries(ds.files || {}).map(([f, info]) => `<span class="tag t-blue" style="margin:0 6px 6px 0">${f}: ${info.rows} rows</span>`).join('')
+      : '<p style="margin:0">Dataset loading...</p>';
+    h += `<div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Dataset Pipeline (CSV → DB)</h3>${dsHtml}</div>
+      <div class="card"><h3>Live ChromaDB Vector RAG Probe</h3>
+        <div style="display:flex;gap:8px;margin-bottom:10px"><input id="ragq" style="flex:1" value="When should we prefer transfer over supplier purchase?" placeholder="Query policy documents"><button class="btn pri" onclick="runRagSearch()">Search RAG</button></div>
+        <div id="ragres"><small style="color:var(--mute)">Queries persisted ChromaDB + MiniLM embeddings directly.</small></div>
+      </div>
+    </div>`;
     return h;
   };
 })();

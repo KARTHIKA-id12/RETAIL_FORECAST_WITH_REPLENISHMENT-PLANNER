@@ -1,121 +1,123 @@
-# StockSense — Retail Demand Forecast and Replenishment Planner (v0.1)
+# StockSense — Retail Demand Forecast & Replenishment Planner
 
-Multi-branch retail inventory planner powered by demand forecasting, deterministic replenishment optimization, policy-grounded RAG, and a local open-source LLM — protected by server-side RBAC, branch scoping, and a mandatory human-in-the-loop approval gate.
+Multi-branch retail inventory intelligence platform powered by **ML Demand Forecasting**, **ChromaDB + MiniLM Vector RAG**, **LangGraph Agentic Orchestration**, and a **local Hugging Face LLM (`Qwen/Qwen2.5-0.5B-Instruct`)** — governed by server-side RBAC, branch isolation, numeric grounding guardrails, and a mandatory human-in-the-loop approval gate.
 
 ---
 
-## Version 0.1 Workflow: Roles First, Then Features
+## Project Artifacts & Documentation Map
 
-### 1. Role Selection Screen (Entry Point)
-When you open StockSense, the **Role Sign-In screen** appears first (`Choose a role to sign in. Each role sees different pages, data and actions`). Each role card previews the user's name, branch scope, and exact `✓` / `✗` permission checklist across 10 capabilities before signing in via `POST /auth/login` (JWT):
+- **Version Changelogs & Roadmap (`versions/`):**
+  - Full 8-phase evolution plan: [`versions/ROADMAP.md`](versions/ROADMAP.md)
+  - Release notes per iteration: [`versions/version1.md`](versions/version1.md) (`v0.1`), [`versions/version2.md`](versions/version2.md) (`v0.2`), ...
+- **R&D Presentation (Root Folder):**
+  - [`powerpoint_ppt(RND)/RETAIL DEMAND FORECAST AND REPLENISHMENT PLANNER.pdf`](powerpoint_ppt(RND)/RETAIL%20DEMAND%20FORECAST%20AND%20REPLENISHMENT%20PLANNER.pdf)
+- **System Architecture & Deployment Plan:**
+  - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+- **Generated Multi-Table Retail Dataset:**
+  - [`data/`](data/) (`branches.csv`, `suppliers.csv`, `products.csv`, `inventory_snapshot.csv`, `events.csv`, `sales_history.csv`)
 
-| Role | Demo User (`demo123`) | Branch Scope | Permissions | Primary Responsibilities |
+---
+
+## Application Workflow: Roles First, Then Features
+
+### Step 1 — Role Selection Screen (Entry Point)
+Opening StockSense presents the **Role Sign-In screen** first, previewing each role's branch scope and 10-point permission checklist before signing in via `POST /auth/login` (JWT):
+
+| Role | Demo User (`demo123`) | Branch Scope | Permissions | Capabilities |
 |---|---|---|---|---|
-| **Operations Manager** | `karthika` | All branches (Bengaluru, Chennai, Hyderabad, Delhi) | `10 / 10` | Full access: run the replenishment agent, approve/reject proposals, log events & stock counts, receive deliveries, view costs & audit log |
-| **Branch Staff** | `ravi` | **Delhi branch only** | `6 / 10` | View Delhi dashboard & forecasts, log Delhi local events, update Delhi stock counts, receive inbound Delhi deliveries, view Delhi-scoped plans (without costs), ask the AI assistant |
-| **Finance** | `meera` | All branches (**read-only**) | `5 / 10` | View dashboard, forecasts, cost audit & transfer savings, audit log, and ask the AI assistant (cannot modify stock, log events, run agent, or approve plans) |
+| **Operations Manager** | `karthika` | All branches (`Bengaluru`, `Chennai`, `Hyderabad`, `Delhi`) | `10 / 10` | Full access: run LangGraph agent, approve/reject proposals, log events & stock counts, receive deliveries, view costs & audit log |
+| **Branch Staff** | `ravi` | **Delhi branch only** | `6 / 10` | View Delhi dashboard & forecasts, log Delhi events, update Delhi stock counts, receive inbound Delhi deliveries, ask AI assistant (no costs/audit) |
+| **Finance** | `meera` | All branches (**read-only**) | `5 / 10` | View dashboard, forecasts, cost audit & transfer savings, audit log, and ask AI assistant (no writes or approvals) |
 
-You can switch roles at any time from the sidebar (**Switch role**) to see the navigation menu, data scope, and allowed actions adapt immediately.
+Users can switch roles anytime via **Switch role** in the sidebar to observe live navigation, scope isolation, and `403` RBAC enforcement.
 
 ---
 
-### 2. Version 0.1 Features (In Workflow Order)
+### Step 2 — Core Features (In Operational Order)
 
 1. **Role-Scoped Dashboard**
-   - **Manager & Finance:** Network KPIs (units in stock, 7-day forecast demand, product-branch shortages, suggested actions), Stock vs. Forecast bar chart by product, branch coverage bars, shortage/excess alerts, and quick agent launch.
-   - **Branch Staff (Delhi):** Scoped KPIs (`Units on shelf`, `Forecast demand, 7 days`, `Products running short`), Delhi stock position table, and inbound deliveries heading to Delhi.
-2. **Demand Forecasting & Local Event Uplift**
-   - 7-day demand forecast (`pandas` + `statsmodels` Holt-Winters with seasonal weekday-profile fallback) plotted alongside 14 days of history and last year's same week (`GET /forecast`).
-   - **Log a local event** (`POST /events`, e.g., festival sale or marathon weekend with `%` uplift). Available to Manager (any branch) and Staff (own branch only); read-only for Finance.
-3. **Physical Stock Entry**
-   - Record cycle counts, damaged/lost adjustments, or deliveries (`POST /stock-counts`). Scoped to the user's branch for Staff. Saving a count automatically invalidates stale pending proposals so the next agent run uses fresh stock.
-4. **Agentic Replenishment Recommendations (`POST /agent/run`)**
-   - Orchestrated with **LangGraph** (with sequential fallback) and a live 7-step **Agent Trace**:
-     1. `collect_data` — load sales, stock, and pending deliveries
-     2. `forecast_demand` — compute 7-day demand per product and branch
-     3. `compare_stock` — compare on-hand stock against forecast + 10% safety buffer
-     4. `identify_imbalance` — detect branches with surplus above safety target
-     5. `check_deliveries` — subtract pending inbound deliveries from shortages
-     6. `decide` — prioritize inter-branch transfers first (if transfer cost < 25% of purchase cost), then vendor purchase orders rounded to supplier MOQ (50 units), or no action
-     7. `explain` — attach policy citations via RAG and natural-language reasoning
-   - **Human-in-the-Loop Approval Gate:** All proposals are saved as `pending`. Nothing moves stock until the **Operations Manager** clicks **Approve** or **Reject** (`POST /proposals/{id}/decision`). Staff see `Branch plans` filtered to their branch without cost data.
-5. **Transfers, Orders & Delivery Receipt**
-   - Tracks approved transfers and vendor purchase orders (`In transit` → `Received`).
-   - Manager and destination Branch Staff confirm receipt (**Mark received**, `POST /transfers/{id}/receive`) to move units from inbound pending into on-hand stock.
-6. **Cost Audit** *(Manager & Finance)*
-   - Displays executed spend, total savings from inter-branch transfers vs. new purchases, pending projected spend, transfer share `%`, executed action ledger, and unit economics (`GET /costs`).
-7. **AI Inventory Assistant**
-   - Role-scoped conversational Q&A (`POST /assistant/chat`) backed by an allow-list of server tools (`assistant.TOOLS`), RAG over policy markdown files (`backend/app/policies/*.md`), prompt-injection screening, PII masking, and numeric fact-grounding.
-8. **Roles and Access Probe**
-   - Live permission matrix highlighting the active role, plus **Try a blocked action** buttons (`GET /rbac/probe/{perm}`) that hit real server-side RBAC checks and log `403` denials to the audit trail.
-9. **How It Works & Audit Log**
-   - Built-in visual workflow diagram, 4-tier architecture overview, and server-side **Audit Log** (`GET /audit`, Manager & Finance) recording logins, stock counts, events, agent runs, approvals/rejections, deliveries, and blocked access attempts.
+   - **Manager & Finance:** Network KPIs, Stock vs. Forecast charts, branch coverage bars, shortage/excess alerts, and LangGraph executive summary.
+   - **Branch Staff:** Scoped Delhi-only stock table, KPIs, and inbound deliveries.
+2. **ML Demand Forecasting & Event Uplift (`GET /forecast`, `POST /events`)**
+   - Evaluates **Holt-Winters**, **Gradient Boosted Trees (`gbr-ml`)**, **Ridge (`ridge-ml`)**, and **Seasonal Naive** on a 14-day holdout backtest.
+   - Auto-selects the lowest-WAPE model per SKU-branch, displays `MAE` / `RMSE` / `WAPE` and 90% prediction intervals, and applies local event uplifts.
+3. **Physical Stock Entry (`POST /stock-counts`)**
+   - Records cycle counts or write-offs (branch-scoped for Staff) and supersedes stale pending proposals.
+4. **Agentic Replenishment Engine (`POST /agent/run`)**
+   - 8-node **LangGraph** workflow (`collect_data` → `forecast_demand` → `analyze_risk` → `check_deliveries` → `optimize_replenishment` → `retrieve_policies` → `synthesize_reasoning` → `verify_grounding`).
+   - Prioritizes inter-branch transfers (`Rs 45/unit` when `< 25%` of purchase cost) before supplier MOQ (`50`) purchase orders.
+   - **Human-in-the-Loop Gate:** All proposals remain `pending` until an Operations Manager approves or rejects (`POST /proposals/{id}/decision`).
+5. **Transfers, Orders & Delivery Receipt (`POST /transfers/{id}/receive`)**
+   - Tracks approved transfers (`In transit` → `Received`); destination staff confirm physical receipt to update sellable stock.
+6. **Cost Audit & RBAC Audit Log (`GET /costs`, `GET /audit`, `GET /rbac/probe/{perm}`)**
+   - Tracks executed spend, transfer savings, and immutable server audit records including blocked `403` access attempts.
+7. **LangGraph Tool-Calling AI Assistant (`POST /assistant/chat`)**
+   - RBAC-filtered LangChain `StructuredTool`s (`get_stock`, `get_forecast`, `retrieve_policy`, `get_costs`, `get_proposals`, `simulate_what_if`) backed by ChromaDB RAG, multi-turn `ChatMessage` memory, prompt-injection defense, PII masking, and numeric fact-grounding.
 
 ---
 
-### 3. End-to-End Operational Flow
+### Step 3 — End-to-End Flow
 
-1. **Sign in** as a role (`karthika`, `ravi`, or `meera`).
-2. **Update inputs:** Branch Staff or Manager logs local events or physical stock counts.
-3. **Run agent:** Operations Manager triggers the replenishment agent and reviews the 7-step trace and policy-backed explanations.
-4. **Approve / Reject:** Operations Manager approves or rejects each `pending` proposal.
-5. **Execute & Receive:** Approved plans create transfers/orders; destination Branch Staff marks deliveries as received.
-6. **Audit:** Finance and Operations Manager review spend, savings, and the immutable audit log.
+```text
+Role Sign-In -> Log Events / Stock Counts -> Run LangGraph ML+RAG Agent
+-> Manager Approves / Rejects -> Staff Receives Delivery -> Finance & Audit Review
+```
 
 ---
 
-## Open-Source AI & Tech Stack (Runs 100% Locally)
+## 8-Phase Product Roadmap
 
-| Layer | Technology / Model | Notes |
-|---|---|---|
-| **Frontend** | HTML / CSS / Vanilla JS (`frontend/index.html`, `api-mode.js`) | Served by nginx (`:8080`) or FastAPI `/ui` (`:8000/ui/`) |
-| **Backend API** | FastAPI (`backend/app/main.py`) | JWT auth, server-side RBAC & branch scoping (`security.py`) |
-| **Forecasting** | `pandas` + `statsmodels` Holt-Winters | Plus local-event uplift; weekday-profile fallback if `statsmodels` is absent |
-| **Orchestration** | LangGraph (`backend/app/agent.py`) | 7-node replenishment flow with human approval gate |
-| **LLM** | `Qwen/Qwen2.5-0.5B-Instruct` via Hugging Face `transformers` | Configurable via `LLM_MODEL`; set `LLM_PROVIDER=none` for rules-only mode. Numbers are strictly fact-grounded against `planner.py` |
-| **RAG** | `sentence-transformers/all-MiniLM-L6-v2` + ChromaDB (`backend/app/rag.py`) | Indexes `backend/app/policies/*.md` with keyword fallback |
-| **Database** | PostgreSQL 16 (Docker) / SQLite (local) | Tables: `users`, `inventory`, `sales`, `events`, `proposals`, `transfers`, `audit_log` |
+Detailed updates for each phase live in [`versions/`](versions/) ([`versions/ROADMAP.md`](versions/ROADMAP.md)):
 
-More architecture diagrams and deployment details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+| Phase | Version | Focus | Status | Changelog |
+|---|---|---|---|---|
+| **1** | `v0.1` | Role-First Workflow, RBAC MVP, Planner & Docker Baseline | Completed | [`versions/version1.md`](versions/version1.md) |
+| **2** | `v0.2` | 9,360-Row Dataset, ML Backtesting, ChromaDB RAG & LangGraph Core | Completed | [`versions/version2.md`](versions/version2.md) |
+| **3** | `v0.3` | Native LLM-Driven ReAct Tool Calling & Reasoning Trace | Planned | `versions/version3.md` |
+| **4** | `v0.4` | GenAI & ML Evaluation Suite (RAG + Forecast Benchmarks) | Planned | `versions/version4.md` |
+| **5** | `v0.5` | Live CSV Dataset & Policy SOP Upload + Retraining | Planned | `versions/version5.md` |
+| **6** | `v0.6` | Pure API-Driven Frontend & Interactive What-If Simulator | Planned | `versions/version6.md` |
+| **7** | `v0.7` | Production Persistence, PostgreSQL + Docker & Security Hardening | Planned | `versions/version7.md` |
+| **8** | `v0.8` | Final Release Polish, Benchmarks & Portfolio Packaging | Planned | `versions/version8.md` |
+
+---
+
+## Tech Stack (100% Local & Open Source)
+
+| Tier | Implementation |
+|---|---|
+| **Frontend** | `frontend/index.html` + `frontend/api-mode.js` (served at `/ui/` or nginx `:8080`) |
+| **Backend API** | FastAPI + SQLAlchemy + PyJWT (`backend/app/main.py`, `security.py`) |
+| **ML Forecasting** | `statsmodels` Holt-Winters + `scikit-learn` (`GradientBoostingRegressor`, `Ridge`) |
+| **Agent & Tools** | `langgraph` + `langchain-core` (`agent.py`, `assistant.py`) |
+| **LLM & RAG** | `Qwen/Qwen2.5-0.5B-Instruct` (`transformers`) + `all-MiniLM-L6-v2` + `ChromaDB` |
+| **Database** | SQLite (local) / PostgreSQL 16 (Docker) |
 
 ---
 
 ## Quick Start
 
-### Option A: Run with Docker (recommended)
+### Run Locally (Without Docker)
 ```bash
-cp .env.example .env          # set JWT_SECRET to a long random value
-docker compose up --build     # first build downloads open-source models (~1 GB) once
+cd backend
+pip install -r requirements.txt -r requirements-llm.txt
+python scripts/generate_dataset.py
+uvicorn app.main:app --reload
+```
+- **Web UI:** http://127.0.0.1:8000/ui/
+- **API Docs:** http://127.0.0.1:8000/docs
+
+### Run With Docker
+```bash
+cp .env.example .env                 # set JWT_SECRET to a long random value
+docker compose up --build
 ```
 - **Web UI:** http://localhost:8080
 - **API Docs:** http://localhost:8000/docs
 
-### Option B: Run Locally Without Docker
-```bash
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-```
-- **Web UI:** http://localhost:8000/ui/
-- **API Docs:** http://localhost:8000/docs
-
-To enable the local Hugging Face LLM locally:
-```bash
-pip install -r requirements-llm.txt
-LLM_PROVIDER=transformers uvicorn app.main:app
-```
-
----
-
-## Running Tests
+### Run Tests
 ```bash
 cd backend
 pip install -r requirements.txt -r requirements-llm.txt -r requirements-dev.txt
-pytest -q
+pytest -v
 ```
-Covers authentication, RBAC and branch scoping, agent transfer-vs-purchase logic, human approval gate, delivery receipt, guardrails, and LLM numeric grounding.
-
----
-
-## Key API Endpoints
-`POST /auth/login` · `GET /me` · `GET /health` · `GET /ai/status` · `GET /snapshot` · `GET /forecast` · `POST /events` · `POST /stock-counts` · `POST /agent/run` · `POST /proposals/{id}/decision` · `POST /transfers/{id}/receive` · `GET /costs` · `GET /audit` · `GET /rbac/probe/{perm}` · `POST /assistant/chat`

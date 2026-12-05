@@ -1,0 +1,118 @@
+"""End-to-end verification of the real dataset, ML forecasting, ChromaDB RAG, LangGraph agent, and tool-calling assistant."""
+import os
+
+os.environ["DATABASE_URL"] = "sqlite:///./test_genai_ml.db"
+os.environ["LLM_PRELOAD"] = "0"
+if os.path.exists("test_genai_ml.db"):
+    os.remove("test_genai_ml.db")
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import agent, assistant, config as C, dataset, forecasting, rag
+from app.db import AgentRun, Base, SessionLocal, User, engine
+from app.main import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    forecasting.clear_cache()
+    with TestClient(app) as c:
+        yield c
+    engine.dispose()
+    if os.path.exists("test_genai_ml.db"):
+        os.remove("test_genai_ml.db")
+
+
+def login(c, username):
+    r = c.post("/auth/login", json={"username": username, "password": "demo123"})
+    assert r.status_code == 200
+    return {"Authorization": "Bearer " + r.json()["access_token"]}
+
+
+def test_dataset_generated_on_disk(tmp_path):
+    info = dataset.generate_all(data_dir=tmp_path)
+    assert info["ready"]
+    assert info["branches"] == 4
+    assert info["products"] == 6
+    assert info["total_sales_rows"] == 9360
+    assert set(info["files"].keys()) == set(dataset.REQUIRED_FILES)
+
+
+def test_ml_forecasting_backtest_and_intervals(client):
+    mgr = login(client, "karthika")
+    r = client.get("/forecast?product=Headphones&branch=Delhi", headers=mgr)
+    assert r.status_code == 200
+    fc = r.json()
+    assert fc["model"] in {"holt-winters", "gbr-ml", "ridge-ml", "seasonal-naive"}
+    assert len(fc["forecast"]) == 7
+    assert len(fc["lower_bound"]) == 7 and len(fc["upper_bound"]) == 7
+    assert all(lo <= val <= hi for lo, val, hi in zip(fc["lower_bound"], fc["forecast"], fc["upper_bound"]))
+    assert {"mae", "rmse", "wape"} <= set(fc["metrics"])
+    assert len(fc["candidates"]) >= 2
+
+
+def test_chromadb_vector_rag_is_active(client):
+    mgr = login(client, "karthika")
+    st = client.get("/ai/status", headers=mgr).json()
+    assert st["orchestration"]["engine"] == "langgraph"
+    assert st["rag"]["backend"].startswith("chromadb+")
+    assert st["rag"]["chunks"] >= 10
+
+    sr = client.get("/rag/search?q=transfer%20cost%20versus%20purchase&k=3", headers=mgr)
+    assert sr.status_code == 200
+    body = sr.json()
+    assert body["backend"].startswith("chromadb+")
+    assert len(body["results"]) == 3
+    assert any("transfer" in d["text"].lower() for d in body["results"])
+
+
+def test_langgraph_agent_run_and_history(client):
+    mgr = login(client, "karthika")
+    r = client.post("/agent/run", headers=mgr)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["engine"] == "langgraph"
+    assert data["rag_backend"].startswith("chromadb+")
+    assert data["executive_summary"]
+    steps = [s["step"] for s in data["trace"]]
+    assert "retrieve_policies" in steps and "verify_grounding" in steps
+
+    runs = client.get("/agent/runs", headers=mgr).json()
+    assert runs and runs[0]["run_id"] == data["run_id"]
+
+
+def test_langgraph_assistant_multi_tool_and_memory(client):
+    mgr = login(client, "karthika")
+    r1 = client.post(
+        "/assistant/chat",
+        json={"message": "Check Delhi Headphones stock, forecast, and transfer policy", "session_id": "s1"},
+        headers=mgr,
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["engine"] == "langgraph"
+    assert not d1["blocked"]
+    assert "get_stock" in d1["tools"] and "get_forecast" in d1["tools"] and "retrieve_policy" in d1["tools"]
+    assert d1["sources"]
+
+    # Follow-up question relying on conversation memory (mentions no branch, inherits Delhi)
+    r2 = client.post(
+        "/assistant/chat",
+        json={"message": "What if demand rises 30% there?", "session_id": "s1"},
+        headers=mgr,
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert "simulate_what_if" in d2["tools"]
+    assert "Delhi" in d2["answer"]
+
+    hist = client.get("/assistant/history?session_id=s1", headers=mgr).json()
+    assert len(hist["messages"]) == 4
+
+
+def test_dataset_endpoints(client):
+    mgr = login(client, "karthika")
+    s = client.get("/dataset/summary", headers=mgr)
+    assert s.status_code == 200
+    assert s.json()["ready"] and s.json()["total_sales_rows"] == 9360

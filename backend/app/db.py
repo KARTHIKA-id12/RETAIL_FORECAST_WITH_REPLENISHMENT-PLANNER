@@ -1,7 +1,7 @@
 """SQLAlchemy models. SQLite by default, PostgreSQL when DATABASE_URL points to it."""
 import datetime as dt
 from sqlalchemy import (Boolean, Column, Date, DateTime, Float, Integer, String,
-                        UniqueConstraint, create_engine)
+                        Text, UniqueConstraint, create_engine)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import DATABASE_URL
 
@@ -22,11 +22,35 @@ class User(Base):
     password_hash = Column(String(200), nullable=False)
 
 
+class Branch(Base):
+    __tablename__ = "branches"
+    name = Column(String(40), primary_key=True)
+    region = Column(String(40))
+    tier = Column(String(20))
+    capacity_units = Column(Integer, default=2000)
+    avg_daily_footfall = Column(Integer, default=400)
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    id = Column(String(30), primary_key=True)
+    name = Column(String(80), nullable=False)
+    category = Column(String(40))
+    lead_time_days = Column(Integer, default=7)
+    festival_lead_time_days = Column(Integer, default=12)
+    moq = Column(Integer, default=50)
+    reliability_pct = Column(Float, default=95.0)
+
+
 class Product(Base):
     __tablename__ = "products"
     name = Column(String(60), primary_key=True)
+    category = Column(String(40), default="General")
+    supplier_id = Column(String(30), default="SUP-TECH-01")
     unit_cost = Column(Float, nullable=False)
     mrp = Column(Float, nullable=False)
+    moq = Column(Integer, default=50)
+    lead_time_days = Column(Integer, default=7)
 
 
 class Sale(Base):
@@ -36,6 +60,10 @@ class Sale(Base):
     branch = Column(String(40), index=True)
     product = Column(String(60), index=True)
     units = Column(Integer)
+    unit_price = Column(Float, default=0.0)
+    promo_flag = Column(Boolean, default=False)
+    holiday_flag = Column(Boolean, default=False)
+    stockout_flag = Column(Boolean, default=False)
 
 
 class Inventory(Base):
@@ -91,6 +119,37 @@ class Transfer(Base):
     cost = Column(Float)
     saved = Column(Float, default=0)
     status = Column(String(20), default="in_transit")  # in_transit | received
+    created_at = Column(DateTime, default=now)
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, unique=True, index=True)
+    engine = Column(String(40))
+    llm_model = Column(String(120))
+    rag_backend = Column(String(80))
+    proposals_count = Column(Integer, default=0)
+    transfers_count = Column(Integer, default=0)
+    purchases_count = Column(Integer, default=0)
+    total_cost = Column(Float, default=0.0)
+    total_saved = Column(Float, default=0.0)
+    executive_summary = Column(Text, default="")
+    trace_json = Column(Text, default="[]")
+    created_by = Column(String(50))
+    created_at = Column(DateTime, default=now)
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    id = Column(Integer, primary_key=True)
+    session_id = Column(String(80), index=True)
+    username = Column(String(50), index=True)
+    role = Column(String(20))                        # user | assistant
+    content = Column(Text)
+    tools_json = Column(Text, default="[]")
+    sources_json = Column(Text, default="[]")
+    blocked = Column(Boolean, default=False)
     created_at = Column(DateTime, default=now)
 
 

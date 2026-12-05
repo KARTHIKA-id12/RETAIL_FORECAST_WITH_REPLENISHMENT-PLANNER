@@ -1,0 +1,14 @@
+# StockSense 8-Phase Product Roadmap (`v0.1` → `v0.8`)
+
+This roadmap tracks the step-by-step evolution of StockSense from an MVP demo into a complete, production-ready GenAgentic AI & ML retail product. Detailed release notes for each completed phase are stored in `versions/version<N>.md`.
+
+| Phase | Version | Milestone | Status | Key Deliverables |
+|---|---|---|---|---|
+| **Phase 1** | `v0.1` | Foundation, Role-First Workflow & RBAC MVP | Completed (`6164b78`) | Role-first login UI, JWT + RBAC + branch scope, deterministic planner, approval gate, audit log, Docker & CI baseline — [version1.md](version1.md) |
+| **Phase 2** | `v0.2` | Dataset, ML Backtesting, Vector RAG & LangGraph Core | Completed (Current) | 9,360-row CSV dataset (`data/`), multi-model ML forecasting + 14d backtest, ChromaDB + MiniLM RAG (5 SOPs), 8-node LangGraph agent, multi-tool assistant with memory, live UI telemetry — [version2.md](version2.md) |
+| **Phase 3** | `v0.3` | True LLM-Driven ReAct Tool Calling & Reasoning Trace | Planned | Native LLM structured tool-calling & argument extraction in `assistant.py`, multi-hop tool loops, step-by-step ReAct thought/tool trace in UI |
+| **Phase 4** | `v0.4` | GenAI & ML Evaluation Suite (RAG + Forecast Benchmarks) | Planned | Automated RAG evaluation (`Hit@k`, `MRR`, grounding faithfulness), cross-SKU ML backtest scorecard API & UI tab |
+| **Phase 5** | `v0.5` | Live CSV Data & Policy SOP Upload + Retraining | Planned | Upload custom sales/inventory CSVs and policy `.md` docs from UI/API, live ChromaDB re-indexing and forecast retraining |
+| **Phase 6** | `v0.6` | Pure API-Driven Frontend & Interactive What-If Simulator | Planned | Remove legacy client-side mock fallback in `index.html`, interactive multi-branch What-If scenario simulator (uplift, MOQ, transfer cost) |
+| **Phase 7** | `v0.7` | Production Persistence, PostgreSQL + Docker & Security Hardening | Planned | Alembic DB migrations, full `docker compose` (Postgres 16 + FastAPI + nginx) validation, structured logging, hardened CORS/JWT config |
+| **Phase 8** | `v0.8` | Final Release Polish, Benchmarks & Portfolio Packaging | Planned | End-to-end load & regression testing, updated architecture diagrams, model card & final benchmark report |

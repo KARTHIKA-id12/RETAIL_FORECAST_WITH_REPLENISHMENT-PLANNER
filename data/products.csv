@@ -1,0 +1,7 @@
+name,category,supplier_id,unit_cost,mrp,moq,lead_time_days
+Headphones,Audio,SUP-TECH-01,1800,2999,50,7
+Sneakers,Footwear,SUP-GEAR-02,2400,3999,50,7
+Smartwatch,Wearables,SUP-TECH-01,3200,5499,50,7
+Backpack,Accessories,SUP-GEAR-02,900,1599,50,7
+Powerbank,Electronics,SUP-TECH-01,750,1399,50,7
+Earbuds,Audio,SUP-TECH-01,1200,2199,50,7

@@ -63,13 +63,15 @@ svg text{fill:var(--mute);font-size:11px}
 </div>
 <script>
 const BR=['Bengaluru','Chennai','Hyderabad','Delhi'];
-const PR={Headphones:{cost:1800,mrp:2999},Sneakers:{cost:2400,mrp:3999},Smartwatch:{cost:3200,mrp:5499},Backpack:{cost:900,mrp:1599}};
+const PR={Headphones:{cost:1800,mrp:2999},Sneakers:{cost:2400,mrp:3999},Smartwatch:{cost:3200,mrp:5499},Backpack:{cost:900,mrp:1599},Powerbank:{cost:750,mrp:1399},Earbuds:{cost:1200,mrp:2199}};
 const D={
 Headphones:{Bengaluru:[500,0,200],Chennai:[180,60,190],Hyderabad:[120,0,150],Delhi:[50,0,400]},
 Sneakers:{Bengaluru:[90,0,140],Chennai:[260,0,120],Hyderabad:[70,80,110],Delhi:[200,0,150]},
 Smartwatch:{Bengaluru:[60,0,80],Chennai:[40,0,90],Hyderabad:[55,0,60],Delhi:[30,0,120]},
-Backpack:{Bengaluru:[150,0,100],Chennai:[140,0,110],Hyderabad:[130,0,95],Delhi:[120,0,100]}};
-const S={role:'mgr',view:'dash',prod:'Headphones',br:'Delhi',recs:[],ran:false,xfers:[],log:[],events:[{b:'Delhi',n:'Festival sale this weekend',u:45,p:'Headphones'}],chat:[],stepIdx:-1};
+Backpack:{Bengaluru:[150,0,100],Chennai:[140,0,110],Hyderabad:[130,0,95],Delhi:[120,0,100]},
+Powerbank:{Bengaluru:[340,0,160],Chennai:[145,0,130],Hyderabad:[160,0,145],Delhi:[75,50,190]},
+Earbuds:{Bengaluru:[290,0,210],Chennai:[95,0,175],Hyderabad:[155,0,140],Delhi:[180,0,230]}};
+const S={role:'mgr',view:'dash',prod:'Headphones',br:'Delhi',recs:[],ran:false,xfers:[],log:[],events:[{b:'Delhi',n:'Festival sale this weekend',u:45,p:'Headphones'}],chat:[],stepIdx:-1,execSummary:'',aiStatus:null,datasetInfo:null};
 const ROLE={mgr:'Operations Manager',staff:'Branch Staff',fin:'Finance User'};
 const TRANSFER_COST=45, MOQ=50, SAFETY=.10;
 const row=(p,b)=>({stock:D[p][b][0],pend:D[p][b][1],fc:D[p][b][2]});
@@ -143,7 +145,7 @@ function fc(){const s=series(S.prod,S.br),r=row(S.prod,S.br),up=evUp(S.prod,S.br
 function addEv(){const n=document.getElementById('evn').value.trim()||'Local event',u=+document.getElementById('evu').value||0;
  S.events.push({b:S.br,n,u,p:S.prod});D[S.prod][S.br][2]=Math.round(D[S.prod][S.br][2]*(1+u/100));log(`Logged event “${n}” (+${u}%) for ${S.prod} at ${S.br}`);S.ran=false;S.recs=[];toast('Event added. Forecast updated.');render()}
 
-const STEPS=['Collect sales, stock and pending deliveries','Forecast demand for each branch','Compare forecast with available stock','Identify excess stock and shortages','Check pending deliveries and transferable stock','Decide: transfer, purchase or no action','Write explanations from policy and data'];
+const STEPS=['Collect data from dataset','ML forecast & 14d backtest','Analyze stockout risk','Check inbound deliveries','Optimize transfer vs purchase','Retrieve RAG policy basis','Synthesize LLM explanations','Verify numeric grounding'];
 async function runAgent(){S.recs=[];S.ran=false;for(let i=0;i<STEPS.length;i++){S.stepIdx=i;render();await new Promise(r=>setTimeout(r,550))}
  S.stepIdx=STEPS.length;S.recs=plan();S.ran=true;log(`Agent generated ${S.recs.length} recommendations`);render()}
 function decide(id,ok){const r=S.recs.find(x=>x.id==id);if(S.role!='mgr')return toast('Only the Operations Manager can approve or reject.');

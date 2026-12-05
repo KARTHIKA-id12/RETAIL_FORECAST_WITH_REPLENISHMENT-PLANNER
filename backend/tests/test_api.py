@@ -1,6 +1,7 @@
 import os
 
 os.environ["DATABASE_URL"] = "sqlite:///./test_planner.db"
+os.environ["LLM_PRELOAD"] = "0"
 if os.path.exists("test_planner.db"):
     os.remove("test_planner.db")
 

@@ -1,5 +1,6 @@
-"""FastAPI service: REST API for the React frontend, the agent and the assistant."""
+"""FastAPI service: REST API for the StockSense UI, LangGraph replenishment agent, ML forecasting, and RAG assistant."""
 from contextlib import asynccontextmanager
+import json
 from typing import Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -7,14 +8,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, config as C, llm, planner
-from .db import (Audit, Base, Event, Inventory, Proposal, SessionLocal, Transfer, audit, engine, get_db)
+from . import agent, assistant, config as C, dataset, llm, planner
+from .db import (AgentRun, Audit, Base, Branch, Event, Inventory, Product, Proposal,
+                 SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
 from .forecasting import clear_cache, get_forecast
 from .guardrails import check_input
+from .rag import store
 from .security import (ALL_PERMS, PERMS, check_scope, current_user, in_scope, make_token, require, verify_password)
-from .seed import seed
+from .seed import load_from_dataset, seed
 from .services import (execute_proposal, invalidate_pending, receive_transfer, rows_with_forecast)
-from .db import User
 
 
 @asynccontextmanager
@@ -23,31 +25,38 @@ async def lifespan(app):
     with SessionLocal() as db:
         seed(db)
     if C.LLM_PRELOAD:
-        llm.warm_up()      # background thread: the API is usable while the model loads
+        llm.warm_up()      # background thread: API stays responsive while model loads
+    store()                # build/verify ChromaDB vector index on startup
     yield
 
 
-app = FastAPI(title="Retail Demand Forecast and Replenishment Planner", version="1.0", lifespan=lifespan)
+app = FastAPI(title="StockSense: Retail Demand Forecast & Replenishment Planner", version="0.2", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=C.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 ROLE_SHORT = {"manager": "mgr", "staff": "staff", "finance": "fin"}
 
 
 def prop_out(p: Proposal, user: User) -> dict:
-    d = {"id": p.id, "run_id": p.run_id, "product": p.product, "type": p.type, "from_branch": p.from_branch,
-         "to_branch": p.to_branch, "qty": p.qty, "status": p.status, "reason": p.reason,
-         "created_at": p.created_at.isoformat()}
-    if user.role == "staff":  # staff never see other branches' stock figures
-        d["reason"] = (f"{p.to_branch} is short on {p.product}. This plan waits for manager approval."
-                       if p.to_branch == user.branch else
-                       f"{user.branch} has spare {p.product} that this plan would send to {p.to_branch}.")
+    d = {
+        "id": p.id, "run_id": p.run_id, "product": p.product, "type": p.type,
+        "from_branch": p.from_branch, "to_branch": p.to_branch, "qty": p.qty,
+        "status": p.status, "reason": p.reason, "created_at": p.created_at.isoformat(),
+    }
+    if user.role == "staff":  # staff never see other branches' stock figures or costs
+        d["reason"] = (
+            f"{p.to_branch} is short on {p.product}. This plan waits for manager approval."
+            if p.to_branch == user.branch else
+            f"{user.branch} has spare {p.product} that this plan would send to {p.to_branch}."
+        )
     if "cost" in PERMS[user.role]:
         d.update(unit_cost=p.unit_cost, total_cost=p.total_cost, saved=p.saved)
     return d
 
 
 def transfer_out(t: Transfer, user: User) -> dict:
-    d = {"id": t.id, "code": t.code, "product": t.product, "type": t.type, "from_branch": t.from_branch,
-         "to_branch": t.to_branch, "qty": t.qty, "status": t.status}
+    d = {
+        "id": t.id, "code": t.code, "product": t.product, "type": t.type,
+        "from_branch": t.from_branch, "to_branch": t.to_branch, "qty": t.qty, "status": t.status,
+    }
     if "cost" in PERMS[user.role]:
         d.update(cost=t.cost, saved=t.saved)
     return d
@@ -66,8 +75,10 @@ def login(body: Login, db=Depends(get_db)):
         audit(db, None, "login failed", body.username, False)
         raise HTTPException(401, "Wrong username or password")
     audit(db, u, "login")
-    return {"access_token": make_token(u), "role": ROLE_SHORT[u.role], "role_name": u.role, "name": u.name,
-            "branch": u.branch, "permissions": sorted(PERMS[u.role])}
+    return {
+        "access_token": make_token(u), "role": ROLE_SHORT[u.role], "role_name": u.role,
+        "name": u.name, "branch": u.branch, "permissions": sorted(PERMS[u.role]),
+    }
 
 
 @app.get("/me")
@@ -78,14 +89,53 @@ def me(user=Depends(current_user)):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": "0.2"}
 
 
 @app.get("/ai/status")
 def ai_status(user=Depends(current_user)):
-    """Which open-source models are in use and whether the LLM has finished loading."""
-    from .rag import store
-    return {"llm": llm.status(), "rag": {"backend": store().backend, "chunks": len(store().chunks)}}
+    """Active open-source GenAI, RAG, and LangGraph runtime status."""
+    st = store()
+    try:
+        import langgraph  # noqa: F401
+        lg_ready = True
+    except ImportError:
+        lg_ready = False
+    return {
+        "llm": llm.status(),
+        "rag": {
+            "backend": st.backend,
+            "embed_model": C.EMBED_MODEL,
+            "chunks": len(st.chunks),
+            "error": st.error,
+        },
+        "orchestration": {"engine": "langgraph" if lg_ready else "sequential", "langgraph_installed": lg_ready},
+        "dataset": dataset.summary(),
+    }
+
+
+# ---------- dataset ----------
+@app.get("/dataset/summary")
+def dataset_summary_endpoint(user=Depends(require("dash")), db=Depends(get_db)):
+    info = dataset.summary()
+    info["branches_list"] = [b.name for b in db.query(Branch).order_by(Branch.name)]
+    info["suppliers"] = [
+        {"id": s.id, "name": s.name, "lead_time_days": s.lead_time_days,
+         "festival_lead_time_days": s.festival_lead_time_days, "reliability_pct": s.reliability_pct}
+        for s in db.query(Supplier)
+    ]
+    return info
+
+
+@app.post("/dataset/reload")
+def dataset_reload(regenerate: bool = Query(False), user=Depends(require("run")), db=Depends(get_db)):
+    if regenerate:
+        dataset.generate_all()
+    load_from_dataset(db, reset_operational=True)
+    invalidate_pending(db)
+    clear_cache()
+    audit(db, user, "dataset reloaded", f"regenerate={regenerate}")
+    return {"ok": True, "summary": dataset.summary()}
 
 
 # ---------- data ----------
@@ -95,23 +145,56 @@ def snapshot(user=Depends(require("dash")), db=Depends(get_db)):
     for r in rows_with_forecast(db):
         if not in_scope(user, r["branch"]):
             continue
-        inv.append({**r, "need": planner.need(r["stock"], r["pending"], r["forecast"]),
-                    "spare": planner.spare(r["stock"], r["forecast"])})
-    events = [{"branch": e.branch, "product": e.product, "name": e.name, "uplift_pct": e.uplift_pct}
-              for e in db.query(Event) if in_scope(user, e.branch)]
+        inv.append({
+            **r,
+            "need": planner.need(r["stock"], r["pending"], r["forecast"]),
+            "spare": planner.spare(r["stock"], r["forecast"]),
+        })
+    events = [
+        {"branch": e.branch, "product": e.product, "name": e.name, "uplift_pct": e.uplift_pct}
+        for e in db.query(Event) if in_scope(user, e.branch)
+    ]
     last = db.query(Proposal).order_by(Proposal.run_id.desc()).first()
     props = []
     if last:
         q = db.query(Proposal).filter(Proposal.run_id == last.run_id, Proposal.status != "superseded")
         props = [prop_out(p, user) for p in q if in_scope(user, p.from_branch, p.to_branch)]
-    ts = [transfer_out(t, user) for t in db.query(Transfer).order_by(Transfer.id.desc())
-          if in_scope(user, t.from_branch, t.to_branch)]
-    return {"inventory": inv, "events": events, "proposals": props, "transfers": ts}
+    ts = [
+        transfer_out(t, user) for t in db.query(Transfer).order_by(Transfer.id.desc())
+        if in_scope(user, t.from_branch, t.to_branch)
+    ]
+    products = [
+        {"name": p.name, "category": p.category, "unit_cost": p.unit_cost if "cost" in PERMS[user.role] else None,
+         "mrp": p.mrp, "moq": p.moq, "lead_time_days": p.lead_time_days}
+        for p in db.query(Product).order_by(Product.name)
+    ]
+    last_run = db.query(AgentRun).order_by(AgentRun.run_id.desc()).first()
+    run_meta = None
+    if last_run:
+        run_meta = {
+            "run_id": last_run.run_id,
+            "engine": last_run.engine,
+            "llm_model": last_run.llm_model,
+            "rag_backend": last_run.rag_backend,
+            "executive_summary": last_run.executive_summary if "cost" in PERMS[user.role] else None,
+            "trace": json.loads(last_run.trace_json or "[]"),
+        }
+    return {
+        "inventory": inv,
+        "events": events,
+        "proposals": props,
+        "transfers": ts,
+        "products": products,
+        "branches": [b.name for b in db.query(Branch).order_by(Branch.name)] or C.BRANCHES,
+        "last_run": run_meta,
+    }
 
 
 @app.get("/forecast")
 def forecast(product: str, branch: str, user=Depends(require("fc")), db=Depends(get_db)):
-    if product not in C.PRODUCTS or branch not in C.BRANCHES:
+    valid_products = {p.name for p in db.query(Product)} or set(C.PRODUCTS)
+    valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
+    if product not in valid_products or branch not in valid_branches:
         raise HTTPException(404, "Unknown product or branch")
     check_scope(db, user, branch)
     return get_forecast(db, branch, product)
@@ -126,7 +209,9 @@ class EventIn(BaseModel):
 
 @app.post("/events")
 def add_event(body: EventIn, user=Depends(require("event")), db=Depends(get_db)):
-    if body.product not in C.PRODUCTS or body.branch not in C.BRANCHES:
+    valid_products = {p.name for p in db.query(Product)} or set(C.PRODUCTS)
+    valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
+    if body.product not in valid_products or body.branch not in valid_branches:
         raise HTTPException(404, "Unknown product or branch")
     check_scope(db, user, body.branch)
     db.add(Event(branch=body.branch, product=body.product, name=body.name, uplift_pct=body.uplift_pct, created_by=user.username))
@@ -158,8 +243,36 @@ def stock_count(body: CountIn, user=Depends(require("stock")), db=Depends(get_db
 @app.post("/agent/run")
 def run_agent(user=Depends(require("run")), db=Depends(get_db)):
     r = agent.run_agent(db, user)
-    return {"run_id": r["run_id"], "engine": r["engine"], "trace": r["trace"],
-            "proposals": [prop_out(p, user) for p in r["proposals"]]}
+    return {
+        "run_id": r["run_id"],
+        "engine": r["engine"],
+        "rag_backend": r["rag_backend"],
+        "executive_summary": r["executive_summary"],
+        "trace": r["trace"],
+        "proposals": [prop_out(p, user) for p in r["proposals"]],
+    }
+
+
+@app.get("/agent/runs")
+def list_agent_runs(limit: int = Query(10, le=50), user=Depends(require("dash")), db=Depends(get_db)):
+    rows = db.query(AgentRun).order_by(AgentRun.run_id.desc()).limit(limit).all()
+    return [
+        {
+            "run_id": r.run_id,
+            "engine": r.engine,
+            "llm_model": r.llm_model,
+            "rag_backend": r.rag_backend,
+            "proposals_count": r.proposals_count,
+            "transfers_count": r.transfers_count,
+            "purchases_count": r.purchases_count,
+            "total_cost": r.total_cost if "cost" in PERMS[user.role] else None,
+            "total_saved": r.total_saved if "cost" in PERMS[user.role] else None,
+            "executive_summary": r.executive_summary if "cost" in PERMS[user.role] else None,
+            "created_by": r.created_by,
+            "created_at": r.created_at.isoformat(),
+        }
+        for r in rows
+    ]
 
 
 class Decision(BaseModel):
@@ -199,17 +312,23 @@ def receive(tid: int, user=Depends(require("recv")), db=Depends(get_db)):
 def costs(user=Depends(require("cost")), db=Depends(get_db)):
     ts = db.query(Transfer).all()
     pend = [p for p in db.query(Proposal).filter_by(status="pending")]
-    return {"executed_spend": sum(t.cost for t in ts), "saved": sum(t.saved for t in ts),
-            "pending_projected": sum(p.total_cost for p in pend),
-            "transfer_share": (sum(t.type == "transfer" for t in ts) / len(ts)) if ts else 0,
-            "actions": [transfer_out(t, user) for t in ts]}
+    return {
+        "executed_spend": sum(t.cost for t in ts),
+        "saved": sum(t.saved for t in ts),
+        "pending_projected": sum(p.total_cost for p in pend),
+        "transfer_share": (sum(t.type == "transfer" for t in ts) / len(ts)) if ts else 0,
+        "actions": [transfer_out(t, user) for t in ts],
+    }
 
 
 @app.get("/audit")
 def audit_log(limit: int = Query(200, le=1000), user=Depends(require("audit")), db=Depends(get_db)):
     rows = db.query(Audit).order_by(Audit.id.desc()).limit(limit).all()
-    return [{"ts": a.ts.isoformat(), "username": a.username, "role": a.role, "action": a.action,
-             "detail": a.detail, "allowed": a.allowed} for a in rows]
+    return [
+        {"ts": a.ts.isoformat(), "username": a.username, "role": a.role, "action": a.action,
+         "detail": a.detail, "allowed": a.allowed}
+        for a in rows
+    ]
 
 
 @app.get("/rbac/probe/{perm}")
@@ -226,9 +345,16 @@ def probe(perm: str, branch: Optional[str] = None, user=Depends(current_user), d
     return {"allowed": True}
 
 
-# ---------- assistant ----------
+# ---------- RAG & assistant ----------
+@app.get("/rag/search")
+def rag_search(q: str = Query(min_length=2, max_length=200), k: int = Query(3, ge=1, le=8), user=Depends(require("chat"))):
+    st = store()
+    return {"backend": st.backend, "query": q, "results": st.search(q, k)}
+
+
 class Chat(BaseModel):
     message: str
+    session_id: str = Field(default="default", max_length=80)
 
 
 @app.post("/assistant/chat")
@@ -237,7 +363,12 @@ def chat(body: Chat, user=Depends(require("chat")), db=Depends(get_db)):
     if not ok:
         audit(db, user, "blocked: prompt injection guard", body.message[:200], False)
         return {"answer": f"I can't act on that. {reason}", "tools": ["guardrail"], "sources": [], "blocked": True}
-    return assistant.answer(db, user, body.message)
+    return assistant.answer(db, user, body.message, session_id=body.session_id)
+
+
+@app.get("/assistant/history")
+def chat_history(session_id: str = "default", user=Depends(require("chat")), db=Depends(get_db)):
+    return {"session_id": session_id, "messages": assistant.history_for_user(db, user, session_id=session_id)}
 
 
 if C.STATIC_DIR.exists():  # serve the UI at /ui for one-command local runs

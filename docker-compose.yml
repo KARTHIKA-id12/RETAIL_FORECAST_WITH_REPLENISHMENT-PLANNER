@@ -17,10 +17,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-string-of-32+chars}
       CORS_ORIGINS: http://localhost:8080
       CHROMA_DIR: /srv/chroma_store
+      DATA_DIR: /srv/data
       LLM_PROVIDER: ${LLM_PROVIDER:-transformers}   # set to "none" to run on rules only
     ports: ["8000:8000"]
     depends_on: { db: { condition: service_healthy } }
-    volumes: [chroma:/srv/chroma_store]
+    volumes: [chroma:/srv/chroma_store, ./data:/srv/data]
     mem_limit: 4g
 
   frontend:
