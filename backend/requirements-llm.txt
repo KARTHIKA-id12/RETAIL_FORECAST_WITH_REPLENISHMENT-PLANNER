@@ -1,0 +1,5 @@
+# Open-source models, run locally (no API keys). torch is installed first from the CPU wheel index in the Dockerfile.
+torch>=2.2
+transformers>=4.46
+sentence-transformers>=3.0
+accelerate>=0.30

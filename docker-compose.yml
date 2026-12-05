@@ -1,0 +1,34 @@
+# docker compose up --build   ->   http://localhost:8080   (login: karthika / ravi / meera, password demo123)
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: planner, POSTGRES_PASSWORD: planner, POSTGRES_DB: planner }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U planner"], interval: 5s, retries: 10 }
+
+  backend:
+    build:
+      context: ./backend
+      args:   # any Hugging Face chat model works, e.g. Qwen/Qwen2.5-1.5B-Instruct for better wording (needs ~4 GB RAM)
+        LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
+        EMBED_MODEL: ${EMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
+    environment:
+      DATABASE_URL: postgresql+psycopg2://planner:planner@db:5432/planner
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-string-of-32+chars}
+      CORS_ORIGINS: http://localhost:8080
+      CHROMA_DIR: /srv/chroma_store
+      LLM_PROVIDER: ${LLM_PROVIDER:-transformers}   # set to "none" to run on rules only
+    ports: ["8000:8000"]
+    depends_on: { db: { condition: service_healthy } }
+    volumes: [chroma:/srv/chroma_store]
+    mem_limit: 4g
+
+  frontend:
+    image: nginx:alpine
+    ports: ["8080:80"]
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: { backend: { condition: service_healthy } }
+
+volumes: { pgdata: {}, chroma: {} }

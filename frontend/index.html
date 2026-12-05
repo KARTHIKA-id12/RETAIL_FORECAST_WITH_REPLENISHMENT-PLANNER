@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StockSense – Retail Demand Forecast and Replenishment Planner</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Serif:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#1b2622;--mute:#62706a;--line:#dde3de;--side:#12332e;--sideInk:#c9ded8;--teal:#0f766e;--tealBg:#d8efeb;--amber:#b45309;--amberBg:#fdebc8;--red:#b42318;--redBg:#fde2de;--blue:#1d4ed8;--blueBg:#dfe8fd;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1715;--card:#17221f;--ink:#e6efeb;--mute:#93a39c;--line:#2a3a35;--side:#0a1f1c;--tealBg:#12403b;--amberBg:#4a3410;--redBg:#4b1f1b;--blueBg:#1c2b57;--teal:#4fd1c1;--amber:#f6b44a;--red:#ff8a7e;--blue:#8fb0ff}}
+:root[data-theme="dark"]{--bg:#0f1715;--card:#17221f;--ink:#e6efeb;--mute:#93a39c;--line:#2a3a35;--side:#0a1f1c;--tealBg:#12403b;--amberBg:#4a3410;--redBg:#4b1f1b;--blueBg:#1c2b57;--teal:#4fd1c1;--amber:#f6b44a;--red:#ff8a7e;--blue:#8fb0ff}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+h1,h2,h3{font-family:"IBM Plex Serif",Georgia,serif;margin:0;font-weight:600}
+.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+aside{background:var(--side);color:var(--sideInk);padding:18px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px}
+.logo{font:600 19px "IBM Plex Serif",serif;color:#fff;padding:4px 10px 14px}.logo small{display:block;font:400 11px "IBM Plex Sans";color:var(--sideInk)}
+nav button{all:unset;display:block;width:100%;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--sideInk);box-sizing:border-box}
+nav button:hover{background:rgba(255,255,255,.08)}nav button.on{background:#e7b43a;color:#1b2622;font-weight:600}
+nav button:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.badge{float:right;background:var(--red);color:#fff;border-radius:9px;font-size:11px;padding:0 6px}
+.role{margin-top:auto;font-size:12px}.role select{width:100%;margin-top:4px}
+main{padding:22px 26px;max-width:1150px;width:100%}
+.top{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.top p{margin:2px 0 0;color:var(--mute)}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:1.5fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.card h3{font-size:16px;margin-bottom:10px}
+.kpi b{font:600 28px "IBM Plex Serif",serif;display:block}.kpi span{color:var(--mute);font-size:12px}
+.tag{display:inline-block;padding:1px 9px;border-radius:12px;font-size:12px;font-weight:500}
+.t-teal{background:var(--tealBg);color:var(--teal)}.t-amber{background:var(--amberBg);color:var(--amber)}.t-red{background:var(--redBg);color:var(--red)}.t-blue{background:var(--blueBg);color:var(--blue)}
+button.btn,select,input{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 13px;border-radius:7px}
+button.btn{cursor:pointer;font-weight:500}button.pri{background:var(--teal);border-color:var(--teal);color:#fff}
+:root:not([data-theme="light"]) button.pri{color:#06201c}
+button.btn:disabled{opacity:.45;cursor:not-allowed}button.bad{color:var(--red);border-color:var(--red)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:12px}
+.scroll{overflow-x:auto}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%}
+.steps{list-style:none;margin:0;padding:0}.steps li{padding:7px 10px;border-left:3px solid var(--line);margin-left:6px;color:var(--mute)}
+.steps li.done{border-color:var(--teal);color:var(--ink)}.steps li.run{border-color:var(--amber);color:var(--ink);font-weight:500}
+.rec{border-left:5px solid var(--teal)}.rec.purchase{border-color:var(--amber)}.rec.rejected,.rec.approved{opacity:.6}
+.rec .why{background:var(--bg);border-radius:8px;padding:10px 12px;margin:10px 0;color:var(--ink)}
+.chat{height:340px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:4px}
+.m{max-width:82%;padding:9px 12px;border-radius:10px;background:var(--bg)}.m.u{align-self:flex-end;background:var(--tealBg)}
+.chips button{margin:3px 4px 0 0}.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.fb{flex:1 1 130px;border:1px solid var(--line);border-radius:9px;padding:10px;background:var(--card)}.fb b{display:block;font-size:13px}.fb small{color:var(--mute)}
+.fb.hl{border-color:var(--amber);background:var(--amberBg)}
+.toast{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;z-index:9}
+svg text{fill:var(--mute);font-size:11px}
+@media(max-width:860px){.app{grid-template-columns:1fr}aside{position:static;height:auto;flex-direction:row;flex-wrap:wrap;padding:10px}.logo{width:100%;padding:0 6px}nav{display:flex;flex-wrap:wrap;gap:2px}nav button{width:auto}.role{margin:6px 0 0;width:100%}.g4,.g2,.g3{grid-template-columns:1fr 1fr}.g2{grid-template-columns:1fr}main{padding:14px}}
+@media(max-width:520px){.g4,.g3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+<aside>
+ <div class="logo">StockSense<small>AI replenishment planner</small></div>
+ <nav id="nav"></nav>
+ <div class="role"><label for="role">Signed in as</label>
+ <select id="role" onchange="setRole(this.value)"><option value="mgr">Operations Manager</option><option value="staff">Branch Staff</option><option value="fin">Finance User</option></select></div>
+</aside>
+<main id="main"></main>
+</div>
+<script>
+const BR=['Bengaluru','Chennai','Hyderabad','Delhi'];
+const PR={Headphones:{cost:1800,mrp:2999},Sneakers:{cost:2400,mrp:3999},Smartwatch:{cost:3200,mrp:5499},Backpack:{cost:900,mrp:1599}};
+const D={
+Headphones:{Bengaluru:[500,0,200],Chennai:[180,60,190],Hyderabad:[120,0,150],Delhi:[50,0,400]},
+Sneakers:{Bengaluru:[90,0,140],Chennai:[260,0,120],Hyderabad:[70,80,110],Delhi:[200,0,150]},
+Smartwatch:{Bengaluru:[60,0,80],Chennai:[40,0,90],Hyderabad:[55,0,60],Delhi:[30,0,120]},
+Backpack:{Bengaluru:[150,0,100],Chennai:[140,0,110],Hyderabad:[130,0,95],Delhi:[120,0,100]}};
+const S={role:'mgr',view:'dash',prod:'Headphones',br:'Delhi',recs:[],ran:false,xfers:[],log:[],events:[{b:'Delhi',n:'Festival sale this weekend',u:45,p:'Headphones'}],chat:[],stepIdx:-1};
+const ROLE={mgr:'Operations Manager',staff:'Branch Staff',fin:'Finance User'};
+const TRANSFER_COST=45, MOQ=50, SAFETY=.10;
+const row=(p,b)=>({stock:D[p][b][0],pend:D[p][b][1],fc:D[p][b][2]});
+const inr=n=>'₹'+Math.round(n).toLocaleString('en-IN');
+const log=(m)=>S.log.unshift({t:new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),who:ROLE[S.role],m});
+function toast(m){const t=document.createElement('div');t.className='toast';t.textContent=m;document.body.appendChild(t);setTimeout(()=>t.remove(),2200)}
+
+/* planner: the deterministic part the agent calls as tools */
+function need(p,b){const r=row(p,b);return Math.max(0,Math.ceil(r.fc*(1+SAFETY))-(r.stock+r.pend))}
+function spare(p,b){const r=row(p,b);return Math.max(0,r.stock-Math.ceil(r.fc*(1+SAFETY)))}
+function plan(){const out=[];
+ for(const p in D){const sp={};BR.forEach(b=>sp[b]=spare(p,b));
+  const sh=BR.map(b=>({b,n:need(p,b)})).filter(x=>x.n>0).sort((a,c)=>c.n-a.n);
+  for(const s of sh){let left=s.n;
+   for(const src of BR.filter(x=>sp[x]>0).sort((a,c)=>sp[c]-sp[a])){if(!left)break;const q=Math.min(left,sp[src]);if(q<=0)continue;
+    sp[src]-=q;left-=q;const r=row(p,s.b),f=row(p,src);
+    out.push({id:p+src+s.b,p,type:'transfer',from:src,to:s.b,qty:q,status:'pending',
+     why:`${s.b} has ${r.stock} on hand${r.pend?` plus ${r.pend} arriving`:''} against a 7-day forecast of ${r.fc}. ${src} holds ${f.stock} against a forecast of ${f.fc}, so ${q} units can move while it keeps a ${SAFETY*100}% safety buffer. Moving existing stock costs about ${inr(q*TRANSFER_COST)} versus ${inr(q*PR[p].cost)} for a new purchase.`});}
+   if(left>0){const q=Math.ceil(left/MOQ)*MOQ,r=row(p,s.b);
+    out.push({id:p+'PO'+s.b,p,type:'purchase',from:'Vendor',to:s.b,qty:q,status:'pending',
+     why:`${s.b} is short by ${left} units after counting pending deliveries${r.pend?` (${r.pend} inbound)`:''}, and no other branch has surplus left. A purchase order is rounded up to ${q} units to meet the supplier minimum of ${MOQ}. Supplier lead time is 7 days.`});}}}
+ return out}
+const shortCount=()=>{let n=0;for(const p in D)BR.forEach(b=>{if(need(p,b)>0)n++});return n};
+
+/* UI plumbing */
+const VIEWS=[['dash','Dashboard'],['fc','Forecast'],['rec','Recommendations'],['tr','Transfers and orders'],['ai','AI assistant'],['how','How it works'],['aud','Audit log']];
+function nav(){document.getElementById('nav').innerHTML=VIEWS.map(([k,n])=>`<button class="${S.view==k?'on':''}" onclick="go('${k}')">${n}${k=='rec'&&S.recs.some(r=>r.status=='pending')?`<span class="badge">${S.recs.filter(r=>r.status=='pending').length}</span>`:''}</button>`).join('')}
+function go(v){S.view=v;render()}function setRole(r){S.role=r;render()}
+function render(){nav();document.getElementById('main').innerHTML=({dash,fc,rec,tr,ai,how,aud})[S.view]();if(S.view=='ai'){const c=document.getElementById('chat');if(c)c.scrollTop=1e5}}
+const sel=(id,opts,v,fn)=>`<select id="${id}" onchange="${fn}(this.value)" aria-label="${id}">${opts.map(o=>`<option ${o==v?'selected':''}>${o}</option>`).join('')}</select>`;
+const setP=v=>{S.prod=v;render()},setB=v=>{S.br=v;render()};
+
+/* charts */
+function lineChart(series,labels,fStart){const W=620,H=220,L=36,B=26,T=10,n=labels.length;const mx=Math.max(...series.flatMap(s=>s.v))*1.15;
+ const x=i=>L+i*(W-L-8)/(n-1),y=v=>T+(H-T-B)*(1-v/mx);let g='';
+ for(let k=0;k<=4;k++){const v=mx*k/4;g+=`<line x1="${L}" x2="${W-8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="2" y="${y(v)+4}">${Math.round(v)}</text>`}
+ if(fStart!=null)g+=`<rect x="${x(fStart)}" y="${T}" width="${W-8-x(fStart)}" height="${H-T-B}" fill="var(--tealBg)" opacity=".5"/><text x="${x(fStart)+6}" y="${T+12}">forecast</text>`;
+ labels.forEach((l,i)=>{if(i%2==0||n<9)g+=`<text x="${x(i)-8}" y="${H-8}">${l}</text>`});
+ series.forEach(s=>{g+=`<polyline fill="none" stroke="${s.c}" stroke-width="2.4" ${s.d?'stroke-dasharray="5 4"':''} points="${s.v.map((v,i)=>x(i)+','+y(v)).join(' ')}"/>`});
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Line chart">${g}</svg>`}
+function barPairs(p){const W=420,H=200;const mx=Math.max(...BR.flatMap(b=>[row(p,b).stock+row(p,b).pend,row(p,b).fc]))*1.15;let g='';
+ BR.forEach((b,i)=>{const r=row(p,b),x0=20+i*100,h=v=>(H-40)*v/mx;
+  g+=`<rect x="${x0}" y="${H-24-h(r.stock+r.pend)}" width="36" height="${h(r.stock+r.pend)}" fill="var(--teal)" rx="3"/><rect x="${x0+40}" y="${H-24-h(r.fc)}" width="36" height="${h(r.fc)}" fill="var(--amber)" rx="3"/><text x="${x0+4}" y="${H-8}">${b}</text><text x="${x0+4}" y="${H-28-h(r.stock+r.pend)}">${r.stock+r.pend}</text><text x="${x0+44}" y="${H-28-h(r.fc)}">${r.fc}</text>`});
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Stock versus forecast by branch">${g}</svg>`}
+
+/* series generator: stable fake history and forecast */
+const WK=[.10,.11,.12,.13,.15,.20,.19],DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+function evUp(p,b){return S.events.filter(e=>e.b==b&&e.p==p).reduce((a,e)=>a+e.u/100,0)}
+function series(p,b){const r=row(p,b),base=r.fc/(1+evUp(p,b)),fc=WK.map(w=>Math.round(r.fc*w)),hist=WK.concat(WK).map((w,i)=>Math.round(base*w*(.82+(i%5)*.03)));
+ const ly=WK.map(w=>Math.round(base*w*.8));return{fc,hist,ly}}
+
+/* views */
+function dash(){const tot=BR.reduce((a,b)=>a+Object.keys(D).reduce((s,p)=>s+row(p,b).stock,0),0);
+ const fcT=BR.reduce((a,b)=>a+Object.keys(D).reduce((s,p)=>s+row(p,b).fc,0),0);const pending=S.recs.filter(r=>r.status=='pending').length||plan().length;
+ const cov=b=>{let st=0,f=0;for(const p in D){st+=row(p,b).stock+row(p,b).pend;f+=row(p,b).fc}return Math.round(st/f*100)};
+ const alerts=[];for(const p in D)BR.forEach(b=>{const n=need(p,b);if(n>0)alerts.push(`<li><span class="tag t-red">Shortage</span> ${p} at ${b}: short by ${n} units</li>`);else if(spare(p,b)>100)alerts.push(`<li><span class="tag t-amber">Excess</span> ${p} at ${b}: ${spare(p,b)} units above need</li>`)});
+ return `<div class="top"><div><h1>Good morning, ${S.role=='mgr'?'Karthika':S.role=='staff'?'Ravi':'Meera'}</h1><p>${ROLE[S.role]} · all four branches, next 7 days</p></div><button class="btn pri" onclick="go('rec')">Open recommendations</button></div>
+ <div class="grid g4"><div class="card kpi"><b>${tot.toLocaleString('en-IN')}</b><span>Units in stock</span></div><div class="card kpi"><b>${fcT.toLocaleString('en-IN')}</b><span>Forecast demand, 7 days</span></div><div class="card kpi"><b style="color:var(--red)">${shortCount()}</b><span>Product-branch shortages</span></div><div class="card kpi"><b>${pending}</b><span>Actions suggested by the agent</span></div></div>
+ <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Stock vs forecast · ${sel('p1',Object.keys(D),S.prod,'setP')}</h3>${barPairs(S.prod)}<small style="color:var(--mute)">Green is stock plus pending deliveries, amber is forecast demand.</small></div>
+ <div class="card"><h3>Coverage by branch</h3>${BR.map(b=>{const c=cov(b);return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between"><span>${b}</span><b>${c}%</b></div><div class="bar"><i style="width:${Math.min(c,100)}%;background:${c<85?'var(--red)':c<110?'var(--amber)':'var(--teal)'}"></i></div></div>`}).join('')}</div></div>
+ <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Alerts</h3><ul style="list-style:none;padding:0;margin:0;display:grid;gap:7px">${alerts.join('')||'<li>All branches are covered.</li>'}</ul></div>
+ <div class="card"><h3>Agent suggestion</h3><p>Delhi headphone stock is far below the festival-sale forecast. Bengaluru has surplus. Open the agent to see the transfer plan with reasons.</p><button class="btn pri" onclick="go('rec')">Run the agent</button> <button class="btn" onclick="go('ai')">Ask a question</button></div></div>`}
+
+function fc(){const s=series(S.prod,S.br),r=row(S.prod,S.br),up=evUp(S.prod,S.br);
+ const labels=[...Array(14).keys()].map(i=>'D-'+(14-i)).concat(DAYS),H=s.hist.concat(s.fc);
+ const drivers=['Sales over the last 14 days trend upward','Same week last year was '+Math.round((r.fc/(1+up))/ (s.ly.reduce((a,b)=>a+b,0))*100-100)+'% lower than now','Weekend days carry about 40% of weekly demand'].concat(S.events.filter(e=>e.b==S.br&&e.p==S.prod).map(e=>`Local event: ${e.n} (+${e.u}%)`));
+ return `<div class="top"><div><h1>Demand forecast</h1><p>Seasonal model on past sales, adjusted for events logged by branch staff</p></div><div>${sel('p2',Object.keys(D),S.prod,'setP')} ${sel('b2',BR,S.br,'setB')}</div></div>
+ <div class="grid g2"><div class="card"><h3>${S.prod} at ${S.br}: units per day</h3>${lineChart([{v:H.slice(0,14).concat(Array(7).fill(null)).map((v,i)=>v??0),c:'var(--mute)',d:0}].slice(0,0).concat([{v:H,c:'var(--teal)'},{v:Array(14).fill(0).concat(s.ly),c:'var(--amber)',d:1}]).map(x=>x),labels,14)}<small style="color:var(--mute)">Solid line: actual then forecast. Dashed: last year, same week.</small></div>
+ <div class="card"><h3>Why this forecast</h3><ul style="padding-left:18px;margin:0 0 10px">${drivers.map(d=>`<li>${d}</li>`).join('')}</ul><div class="grid" style="grid-template-columns:1fr 1fr"><div class="kpi"><b>${r.fc}</b><span>7-day forecast</span></div><div class="kpi"><b>${r.stock+r.pend}</b><span>Stock and pending</span></div></div>
+ <hr style="border:0;border-top:1px solid var(--line);margin:14px 0"><h3>Log a local event</h3>${S.role=='fin'?'<p style="color:var(--mute)">Finance users have read-only access to forecasts.</p>':`<input id="evn" placeholder="e.g. Marathon weekend" style="width:100%;margin-bottom:6px"><div style="display:flex;gap:6px"><input id="evu" type="number" value="20" min="1" max="200" style="width:90px" aria-label="Uplift percent"><button class="btn pri" onclick="addEv()">Add to ${S.br}</button></div>`}</div></div>`}
+function addEv(){const n=document.getElementById('evn').value.trim()||'Local event',u=+document.getElementById('evu').value||0;
+ S.events.push({b:S.br,n,u,p:S.prod});D[S.prod][S.br][2]=Math.round(D[S.prod][S.br][2]*(1+u/100));log(`Logged event “${n}” (+${u}%) for ${S.prod} at ${S.br}`);S.ran=false;S.recs=[];toast('Event added. Forecast updated.');render()}
+
+const STEPS=['Collect sales, stock and pending deliveries','Forecast demand for each branch','Compare forecast with available stock','Identify excess stock and shortages','Check pending deliveries and transferable stock','Decide: transfer, purchase or no action','Write explanations from policy and data'];
+async function runAgent(){S.recs=[];S.ran=false;for(let i=0;i<STEPS.length;i++){S.stepIdx=i;render();await new Promise(r=>setTimeout(r,550))}
+ S.stepIdx=STEPS.length;S.recs=plan();S.ran=true;log(`Agent generated ${S.recs.length} recommendations`);render()}
+function decide(id,ok){const r=S.recs.find(x=>x.id==id);if(S.role!='mgr')return toast('Only the Operations Manager can approve or reject.');
+ r.status=ok?'approved':'rejected';
+ if(ok){const d=D[r.p];if(r.type=='transfer')d[r.from][0]-=r.qty;d[r.to][1]+=r.qty;
+  S.xfers.unshift({id:'TR-'+(1000+S.xfers.length+1),p:r.p,type:r.type,from:r.from,to:r.to,qty:r.qty,cost:r.type=='transfer'?r.qty*TRANSFER_COST:r.qty*PR[r.p].cost,saved:r.type=='transfer'?r.qty*(PR[r.p].cost-TRANSFER_COST):0,st:'In transit'})}
+ log(`${ok?'Approved':'Rejected'} ${r.type} of ${r.qty} ${r.p}${r.type=='transfer'?` from ${r.from}`:''} to ${r.to}`);toast(ok?'Approved. Inventory records updated.':'Rejected. Logged in the audit trail.');render()}
+function rec(){const run=S.stepIdx>=0&&S.stepIdx<STEPS.length;
+ const list=S.recs.map(r=>`<div class="card rec ${r.type} ${r.status}" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3 style="margin:0">${r.type=='transfer'?`Transfer ${r.qty} ${r.p}`:`Purchase ${r.qty} ${r.p}`}</h3><span class="tag ${r.status=='pending'?(r.type=='transfer'?'t-teal':'t-amber'):r.status=='approved'?'t-blue':'t-red'}">${r.status=='pending'?(r.type=='transfer'?'Stock transfer':'New purchase order'):r.status}</span></div>
+ <div style="color:var(--mute)">${r.from} → ${r.to}</div><div class="why"><b>Why:</b> ${r.why}</div>
+ ${S.role!='staff'?`<div style="color:var(--mute);margin-bottom:8px">Cost: ${inr(r.type=='transfer'?r.qty*TRANSFER_COST:r.qty*PR[r.p].cost)}${r.type=='transfer'?` · avoids ${inr(r.qty*(PR[r.p].cost-TRANSFER_COST))} of new purchasing`:''}</div>`:''}
+ ${r.status=='pending'?`<button class="btn pri" onclick="decide('${r.id}',true)" ${S.role!='mgr'?'disabled title="Manager approval required"':''}>Approve</button> <button class="btn bad" onclick="decide('${r.id}',false)" ${S.role!='mgr'?'disabled':''}>Reject</button>${S.role!='mgr'?' <small style="color:var(--mute)">Manager approval required</small>':''}`:''}</div>`).join('');
+ return `<div class="top"><div><h1>Replenishment recommendations</h1><p>The agent proposes. The manager decides. Nothing changes until approval.</p></div><button class="btn pri" onclick="runAgent()" ${run?'disabled':''}>${S.ran?'Run again':'Run the agent'}</button></div>
+ <div class="grid g2"><div>${S.ran?(list||'<div class="card">All branches have enough stock. No action needed.</div>'):'<div class="card">Run the agent to scan all products and branches. It will compare transfers against new purchases and explain each choice.</div>'}</div>
+ <div class="card" style="align-self:start"><h3>Agent trace</h3><ul class="steps">${STEPS.map((s,i)=>`<li class="${S.stepIdx>i?'done':S.stepIdx==i?'run':''}">${s}</li>`).join('')}</ul>${S.ran?`<p style="color:var(--mute);margin-bottom:0">Tools used: get_sales, get_stock, get_deliveries, forecast_demand, find_surplus, compare_options, retrieve_policy.</p>`:''}</div></div>`}
+
+function tr(){const saved=S.xfers.reduce((a,x)=>a+x.saved,0);
+ return `<div class="top"><div><h1>Transfers and orders</h1><p>Approved actions flow to the existing system. Branch staff confirm receipt.</p></div></div>
+ ${S.role!='staff'?`<div class="grid g3" style="margin-bottom:14px"><div class="card kpi"><b>${S.xfers.length}</b><span>Actions executed</span></div><div class="card kpi"><b>${inr(S.xfers.reduce((a,x)=>a+x.cost,0))}</b><span>Total spend</span></div><div class="card kpi"><b>${inr(saved)}</b><span>Saved by transferring instead of buying</span></div></div>`:''}
+ <div class="card scroll"><table><tr><th>ID</th><th>Type</th><th>Product</th><th>From</th><th>To</th><th>Units</th><th>Status</th><th></th></tr>${S.xfers.map((x,i)=>`<tr><td>${x.id}</td><td>${x.type}</td><td>${x.p}</td><td>${x.from}</td><td>${x.to}</td><td>${x.qty}</td><td><span class="tag ${x.st=='Received'?'t-teal':'t-amber'}">${x.st}</span></td><td>${x.st!='Received'?`<button class="btn" ${S.role=='fin'?'disabled':''} onclick="recv(${i})">Mark received</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8">No actions yet. Approve a recommendation to create one.</td></tr>'}</table></div>`}
+function recv(i){const x=S.xfers[i];x.st='Received';const d=D[x.p][x.to];d[1]-=x.qty;d[0]+=x.qty;log(`Received ${x.qty} ${x.p} at ${x.to} (${x.id})`);toast('Stock updated at '+x.to);render()}
+
+const POL={safety:'Inventory Policy 2.1: keep a safety buffer of 10% of forecast at the sending branch.',transfer:'Inventory Policy 3.4: prefer inter-branch transfer when its cost is under 25% of a new purchase.',supplier:'Supplier Sheet: lead time 7 days, minimum order 50 units.'};
+function answer(q){q=q.toLowerCase();const t=[];let a;
+ if(/delhi|headphone/.test(q)){t.push('get_stock','forecast_demand','find_surplus');const r=row('Headphones','Delhi'),b=row('Headphones','Bengaluru');
+  a=`Delhi holds ${r.stock} headphones against a forecast of ${r.fc}. The festival sale pushes demand about 45% above last week. Bengaluru holds ${b.stock} against a forecast of ${b.fc}, so it can spare ${spare('Headphones','Bengaluru')} units. Transferring is far cheaper than buying.`}
+ else if(/why|transfer|purchase|buy/.test(q)){t.push('compare_options','retrieve_policy');a=`I compare both options for every shortage. Transfers use surplus first, then a purchase covers any gap. ${POL.transfer} ${POL.supplier}`}
+ else if(/short|low|stock/.test(q)){t.push('get_stock');const l=[];for(const p in D)BR.forEach(b=>{if(need(p,b)>0)l.push(`${p} at ${b} (${need(p,b)})`)});a=l.length?`Current shortages: ${l.join(', ')}.`:'No shortages right now.'}
+ else if(/forecast|demand|event/.test(q)){t.push('forecast_demand');a='Forecasts combine the last 14 days of sales, the same week last year, weekday patterns and local events that staff log. Open the Forecast page to see the drivers.'}
+ else if(/safety|policy/.test(q)){t.push('retrieve_policy');a=POL.safety+' '+POL.transfer}
+ else a='Try asking about Delhi headphones, current shortages, why transfer beats purchase, or how forecasts work.';
+ return{a,t}}
+function ask(q){q=q||document.getElementById('q').value;if(!q.trim())return;const r=answer(q);S.chat.push({u:1,x:q},{x:r.a,t:r.t});render()}
+function ai(){return `<div class="top"><div><h1>AI inventory assistant</h1><p>Answers from live stock data and the policy documents the agent can retrieve</p></div></div><div class="card"><div class="chat" id="chat"><div class="m">Hello. I can explain demand signals and replenishment choices. What would you like to know?</div>${S.chat.map(m=>`<div class="m ${m.u?'u':''}">${m.x}${m.t?`<div style="margin-top:6px">${m.t.map(t=>`<span class="tag t-blue">${t}</span> `).join('')}</div>`:''}</div>`).join('')}</div>
+ <div class="chips">${['Why is Delhi short on headphones?','Which branches have shortages?','Why transfer instead of purchase?','How are forecasts made?'].map(q=>`<button class="btn" onclick="ask('${q}')">${q}</button>`).join('')}</div>
+ <div style="display:flex;gap:8px;margin-top:10px"><input id="q" style="flex:1" placeholder="Ask about stock, demand or policy" onkeydown="if(event.key=='Enter')ask()"><button class="btn pri" onclick="ask()">Send</button></div></div>`}
+
+function how(){const F=[['1 Collect','Sales, stock, deliveries, branches'],['2 Forecast','Demand per branch with seasonality'],['3 Compare','Forecast against available stock'],['4 Identify','Excess and shortage locations'],['5 Check','Pending deliveries and transferable stock'],['6 Decide','Transfer or purchase request?'],['7 Review','Manager approves or rejects'],['8 Execute','Update inventory records']];
+ return `<div class="top"><div><h1>How it works</h1><p>The workflow, the architecture and who can do what</p></div></div>
+ <div class="card"><h3>Agent workflow</h3><div class="flow">${F.map((f,i)=>`<div class="fb ${i==5||i==6?'hl':''}"><b>${f[0]}</b><small>${f[1]}</small></div>`).join('')}</div><p style="color:var(--mute);margin-bottom:0">Highlighted steps are decisions. Step 6 outputs one of three results: stock transfer, new purchase, or no action.</p></div>
+ <div class="grid g2" style="margin-top:14px"><div class="card"><h3>Architecture</h3><div class="flow" style="flex-direction:column"><div class="fb"><b>React frontend</b><small>Dashboard, forecasts, approvals, chat</small></div><div class="fb"><b>FastAPI backend</b><small>Business rules, role checks, agent tool endpoints</small></div><div class="flow"><div class="fb hl"><b>LangGraph agent</b><small>Multi-step flow with approval gate</small></div><div class="fb hl"><b>LLM and RAG</b><small>ChromaDB policies, supplier documents</small></div><div class="fb hl"><b>Forecasting</b><small>Pandas and Statsmodels</small></div></div><div class="fb"><b>PostgreSQL</b><small>Inventory, sales, events, deliveries, proposals, audit log</small></div></div></div>
+ <div class="card"><h3>Roles and permissions</h3><div class="scroll"><table><tr><th>Capability</th><th>Manager</th><th>Staff</th><th>Finance</th></tr>${[['View dashboard','✓','✓','✓'],['Log events and stock','✓','✓','–'],['Run the agent','✓','✓','–'],['Approve or reject','✓','–','–'],['See costs and savings','✓','–','✓'],['Read audit log','✓','–','✓']].map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div><p style="color:var(--mute);margin-bottom:0">Switch roles in the sidebar to see the interface change.</p></div></div>
+ <div class="card" style="margin-top:14px"><h3>Guardrails</h3><p style="margin:0">Role-based access · the agent calls approved tools only · retrieved documents are validated against prompt injection · every recommendation needs human approval · every action is audit logged.</p></div>`}
+
+function aud(){if(S.role=='staff')return `<div class="top"><div><h1>Audit log</h1></div></div><div class="card">The audit log is available to the Operations Manager and Finance users.</div>`;
+ return `<div class="top"><div><h1>Audit log</h1><p>Agent activity, recommendations and executed actions</p></div></div><div class="card scroll"><table><tr><th>Time</th><th>User</th><th>Event</th></tr>${S.log.map(l=>`<tr><td>${l.t}</td><td>${l.who}</td><td>${l.m}</td></tr>`).join('')||'<tr><td colspan="3">Nothing recorded yet.</td></tr>'}</table></div>`}
+/* ===== Role-based access control layer ===== */
+S.role=null;S.sp={p:'Headphones',b:'Delhi'};
+const USERS={mgr:{n:'Karthika',scope:'All branches'},staff:{n:'Ravi',scope:'Delhi branch only'},fin:{n:'Meera',scope:'All branches, read-only'}};
+const BLURB={mgr:'Reviews AI plans and approves or rejects them',staff:'Logs local events, stock counts and deliveries for their own branch',fin:'Audits costs, savings and the action trail without changing anything'};
+const PM=[['View dashboard','dash',1,1,1],['View forecasts','fc',1,1,1],['Log local events','event',1,1,0],['Update stock counts','stock',1,1,0],['Receive deliveries','recv',1,1,0],['Run the agent','run',1,0,0],['Approve or reject plans','approve',1,0,0],['See costs and savings','cost',1,0,1],['Read audit log','audit',1,0,1],['Ask the AI assistant','chat',1,1,1]];
+const RI={mgr:2,staff:3,fin:4};
+const can=k=>{const r=PM.find(x=>x[1]==k);return !!(r&&S.role&&r[RI[S.role]])};
+const SC=()=>S.role=='staff'?'Delhi':null,inScope=b=>!SC()||b==SC();
+function deny(a){log('Blocked: '+a);toast('Access denied: your role cannot '+a+'.');render()}
+const NAVV=[['dash','Dashboard','dash'],['fc','Forecast','fc'],['stock','Stock entry','stock'],['rec','Recommendations','dash'],['tr','Transfers and orders','dash'],['cost','Cost audit','cost'],['ai','AI assistant','chat'],['acl','Roles and access','dash'],['how','How it works','dash'],['aud','Audit log','audit']];
+const VP={dash:'dash',fc:'fc',stock:'stock',rec:'dash',tr:'dash',cost:'cost',ai:'chat',acl:'dash',how:'dash',aud:'audit'};
+nav=function(){const U=USERS[S.role];const p=S.recs.filter(r=>r.status=='pending'&&(!SC()||r.to==SC()||r.from==SC())).length;
+ document.getElementById('nav').innerHTML=NAVV.filter(v=>can(v[2])).map(([k,n])=>`<button class="${S.view==k?'on':''}" onclick="go('${k}')">${k=='rec'&&S.role=='staff'?'Branch plans':n}${k=='rec'&&p?`<span class="badge">${p}</span>`:''}</button>`).join('');
+ document.querySelector('.role').innerHTML=`<b style="color:#fff">${U.n}</b><br>${ROLE[S.role]}<br><span class="tag t-amber" style="margin:6px 0;display:inline-block">${U.scope}</span><button class="btn" style="width:100%" onclick="signout()">Switch role</button>`};
+const banner=()=>{const n=PM.filter(r=>r[RI[S.role]]).length;return `<div class="card" style="padding:8px 14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="tag t-teal">${ROLE[S.role]}</span><span class="tag t-amber">${USERS[S.role].scope}</span><span class="tag t-blue">${n} of ${PM.length} permissions</span><span style="color:var(--mute)">${BLURB[S.role]}</span></div>`};
+const login=()=>`<div style="max-width:980px;margin:6vh auto"><h1 style="font-size:30px">StockSense</h1><p style="color:var(--mute)">Choose a role to sign in. Each role sees different pages, data and actions.</p><div class="grid g3" style="margin-top:16px">${['mgr','staff','fin'].map(r=>`<div class="card"><h3>${ROLE[r]}</h3><p style="margin:0 0 8px"><b>${USERS[r].n}</b> · ${USERS[r].scope}</p><p style="color:var(--mute)">${BLURB[r]}</p>${PM.map(p=>`<div style="${p[RI[r]]?'':'color:var(--mute);text-decoration:line-through'}">${p[RI[r]]?'✓':'✗'} ${p[0]}</div>`).join('')}<button class="btn pri" style="margin-top:12px;width:100%" onclick="signin('${r}')">Sign in as ${USERS[r].n}</button></div>`).join('')}</div></div>`;
+function signin(r){S.role=r;S.view='dash';if(r=='staff'){S.br='Delhi';S.sp.b='Delhi'}log('Signed in');render()}
+function signout(){log('Signed out');S.role=null;render()}
+render=function(){const m=document.getElementById('main');document.querySelector('.app').style.gridTemplateColumns=S.role?'':'1fr';document.querySelector('aside').style.display=S.role?'':'none';
+ if(!S.role){m.innerHTML=login();return}
+ nav();let h;
+ if(!can(VP[S.view]))h=`<div class="card"><h2>Access denied</h2><p>${ROLE[S.role]} cannot open this page.</p></div>`;
+ else h=({dash:S.role=='staff'?sdash:dash,fc:fcV,stock:stockV,rec:recV,tr:trV,cost:costV,ai,acl:aclV,how:howV,aud:audV})[S.view]();
+ m.innerHTML=banner()+h;if(S.view=='ai'){const c=document.getElementById('chat');if(c)c.scrollTop=1e5}};
+/* guarded actions */
+const _recv=recv;recv=function(i){const x=S.xfers[i];if(!can('recv'))return deny('receive deliveries');if(!inScope(x.to))return deny('receive stock at '+x.to);_recv(i)};
+const _run=runAgent;runAgent=function(){if(!can('run'))return deny('run the agent');return _run()};
+const _dec=decide;decide=function(id,ok){if(!can('approve'))return deny('approve or reject plans');_dec(id,ok)};
+const _ev=addEv;addEv=function(){if(!can('event'))return deny('log events');if(!inScope(S.br))return deny('log events for '+S.br);_ev()};
+const _ans=answer;answer=function(q){const l=q.toLowerCase();
+ if(/cost|price|saving|spend|budget/.test(l)){if(!can('cost')){log('Blocked: cost question');return{a:'Access denied. Cost data is visible to the Operations Manager and Finance users only.',t:['rbac_check']}}
+  return{a:`${S.xfers.length} actions executed so far. Spend is ${inr(S.xfers.reduce((a,x)=>a+x.cost,0))} and transfers saved ${inr(S.xfers.reduce((a,x)=>a+x.saved,0))}. A transfer costs about ${inr(TRANSFER_COST)} a unit against ${inr(PR.Headphones.cost)} to buy headphones.`,t:['rbac_check','get_costs']}}
+ if(S.role=='staff'){const b='Delhi',l2=Object.keys(D).filter(p=>need(p,b)>0).map(p=>`${p} (short by ${need(p,b)})`);
+  if(/delhi|headphone|short|low|stock/.test(l))return{a:`Delhi position: ${l2.length?l2.join(', '):'all products covered'}. Headphones: ${row('Headphones',b).stock} on hand against a forecast of ${row('Headphones',b).fc}, lifted by the festival sale. Any transfer is waiting for the manager.`,t:['rbac_check','get_stock']}}
+ return _ans(q)};
+function fcV(){let h=fc();if(S.role=='staff')h=h.replace('<select id="b2"','<select id="b2" disabled');return h}
+function howV(){return how().replace('<td>Run the agent</td><td>✓</td><td>✓</td><td>–</td>','<td>Run the agent</td><td>✓</td><td>–</td><td>–</td>')}
+const _aud=aud;function audV(){return _aud().replace(/<td>Blocked: /g,'<td><span class="tag t-red">Blocked</span> ')}
+/* role-specific pages */
+function sdash(){const b='Delhi',ps=Object.keys(D),inb=S.xfers.filter(x=>x.to==b&&x.st!='Received');
+ return `<div class="top"><div><h1>Good morning, Ravi</h1><p>Delhi branch · next 7 days</p></div><button class="btn pri" onclick="go('stock')">Update stock count</button></div>
+ <div class="grid g3"><div class="card kpi"><b>${ps.reduce((a,p)=>a+row(p,b).stock,0)}</b><span>Units on shelf</span></div><div class="card kpi"><b>${ps.reduce((a,p)=>a+row(p,b).fc,0)}</b><span>Forecast demand, 7 days</span></div><div class="card kpi"><b style="color:var(--red)">${ps.filter(p=>need(p,b)>0).length}</b><span>Products running short</span></div></div>
+ <div class="card scroll" style="margin-top:14px"><h3>Delhi stock position</h3><table><tr><th>Product</th><th>On hand</th><th>Inbound</th><th>Forecast</th><th>Status</th></tr>${ps.map(p=>{const r=row(p,b),n=need(p,b);return `<tr><td>${p}</td><td>${r.stock}</td><td>${r.pend}</td><td>${r.fc}</td><td><span class="tag ${n?'t-red':'t-teal'}">${n?'Short by '+n:'Covered'}</span></td></tr>`}).join('')}</table></div>
+ <div class="card" style="margin-top:14px"><h3>Deliveries heading to Delhi</h3>${inb.length?inb.map(x=>`<div>${x.id}: ${x.qty} ${x.p} from ${x.from}</div>`).join(''):'<p style="margin:0;color:var(--mute)">None right now. Approved plans will appear here.</p>'}</div>`}
+function recV(){const run=S.stepIdx>=0&&S.stepIdx<STEPS.length,vis=S.recs.filter(r=>!SC()||r.to==SC()||r.from==SC());
+ const list=vis.map(r=>{const c=r.type=='transfer'?r.qty*TRANSFER_COST:r.qty*PR[r.p].cost,why=SC()?(r.to==SC()?`Delhi is short on ${r.p}. This plan waits for manager approval.`:`Delhi has spare ${r.p} that this plan would send to ${r.to}.`):r.why;
+ return `<div class="card rec ${r.type} ${r.status}" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h3 style="margin:0">${r.type=='transfer'?'Transfer':'Purchase'} ${r.qty} ${r.p}</h3><span class="tag ${r.status=='pending'?(r.type=='transfer'?'t-teal':'t-amber'):r.status=='approved'?'t-blue':'t-red'}">${r.status=='pending'?(r.type=='transfer'?'Stock transfer':'New purchase order'):r.status}</span></div><div style="color:var(--mute)">${r.from} → ${r.to}</div><div class="why"><b>Why:</b> ${why}</div>${can('cost')?`<div style="color:var(--mute);margin-bottom:8px">Cost: ${inr(c)}${r.type=='transfer'?` · avoids ${inr(r.qty*(PR[r.p].cost-TRANSFER_COST))} of new purchasing`:''}</div>`:''}${r.status=='pending'?`<button class="btn pri" onclick="decide('${r.id}',true)" ${can('approve')?'':'disabled'}>Approve</button> <button class="btn bad" onclick="decide('${r.id}',false)" ${can('approve')?'':'disabled'}>Reject</button>${can('approve')?'':' <small style="color:var(--mute)">Manager approval required</small>'}`:''}</div>`}).join('');
+ return `<div class="top"><div><h1>${S.role=='staff'?'Plans affecting Delhi':'Replenishment recommendations'}</h1><p>The agent proposes. The manager decides. Nothing changes until approval.</p></div>${can('run')?`<button class="btn pri" onclick="runAgent()" ${run?'disabled':''}>${S.ran?'Run again':'Run the agent'}</button>`:'<span class="tag t-blue">View only</span>'}</div>
+ <div class="grid g2"><div>${S.ran?(list||'<div class="card">No plans involve your scope right now.</div>'):`<div class="card">${can('run')?'Run the agent to scan all products and branches.':'The manager has not run the agent yet.'}</div>`}</div><div class="card" style="align-self:start"><h3>Agent trace</h3><ul class="steps">${STEPS.map((s,i)=>`<li class="${S.stepIdx>i?'done':S.stepIdx==i?'run':''}">${s}</li>`).join('')}</ul></div></div>`}
+function trV(){const rows=S.xfers.map((x,i)=>[x,i]).filter(([x])=>!SC()||x.to==SC()||x.from==SC());
+ return `<div class="top"><div><h1>Transfers and orders</h1><p>Approved actions flow to the existing system. Branch staff confirm receipt.</p></div></div>${can('cost')?`<div class="grid g3" style="margin-bottom:14px"><div class="card kpi"><b>${S.xfers.length}</b><span>Actions executed</span></div><div class="card kpi"><b>${inr(S.xfers.reduce((a,x)=>a+x.cost,0))}</b><span>Total spend</span></div><div class="card kpi"><b>${inr(S.xfers.reduce((a,x)=>a+x.saved,0))}</b><span>Saved by transferring</span></div></div>`:''}
+ <div class="card scroll"><table><tr><th>ID</th><th>Type</th><th>Product</th><th>From</th><th>To</th><th>Units</th><th>Status</th><th></th></tr>${rows.map(([x,i])=>`<tr><td>${x.id}</td><td>${x.type}</td><td>${x.p}</td><td>${x.from}</td><td>${x.to}</td><td>${x.qty}</td><td><span class="tag ${x.st=='Received'?'t-teal':'t-amber'}">${x.st}</span></td><td>${x.st!='Received'?`<button class="btn" ${can('recv')&&inScope(x.to)?'':'disabled'} onclick="recv(${i})">Mark received</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8">No actions yet. Approve a recommendation to create one.</td></tr>'}</table></div>`}
+function stockV(){const sp=S.sp,bs=SC()?[SC()]:BR;if(!bs.includes(sp.b))sp.b=bs[0];
+ return `<div class="top"><div><h1>Stock entry</h1><p>Record a physical count. The next agent run uses it.</p></div></div>
+ <div class="grid g2"><div class="card"><h3>Log a stock count</h3><div style="display:grid;gap:8px">${sel('sp1',Object.keys(D),sp.p,'spP')}${SC()?`<select disabled aria-label="Branch"><option>${SC()}</option></select><small style="color:var(--mute)">Your access is limited to ${SC()}.</small>`:sel('sp2',BR,sp.b,'spB')}<input id="cnt" type="number" min="0" placeholder="Counted units"><select id="why" aria-label="Reason"><option>Cycle count</option><option>Damaged or lost</option><option>Delivery received</option></select><button class="btn pri" onclick="saveStock()">Save count</button></div></div>
+ <div class="card scroll"><h3>Current stock</h3><table><tr><th>Product</th>${bs.map(b=>`<th>${b}</th>`).join('')}</tr>${Object.keys(D).map(p=>`<tr><td>${p}</td>${bs.map(b=>`<td>${row(p,b).stock}</td>`).join('')}</tr>`).join('')}</table></div></div>`}
+const spP=v=>{S.sp.p=v;render()},spB=v=>{if(!inScope(v))return deny('log stock for '+v);S.sp.b=v;render()};
+function saveStock(){const v=document.getElementById('cnt').value,w=document.getElementById('why').value;if(v==='')return toast('Enter the counted units.');
+ if(!can('stock'))return deny('update stock counts');if(!inScope(S.sp.b))return deny('update stock at '+S.sp.b);
+ const o=D[S.sp.p][S.sp.b][0];D[S.sp.p][S.sp.b][0]=Math.max(0,+v);S.recs=[];S.ran=false;S.stepIdx=-1;log(`Stock count: ${S.sp.p} at ${S.sp.b} ${o} → ${v} (${w})`);toast('Stock updated. Re-run the agent for fresh advice.');render()}
+function costV(){const sp=S.xfers.reduce((a,x)=>a+x.cost,0),sv=S.xfers.reduce((a,x)=>a+x.saved,0),pend=S.recs.filter(r=>r.status=='pending').reduce((a,r)=>a+(r.type=='transfer'?r.qty*TRANSFER_COST:r.qty*PR[r.p].cost),0);
+ return `<div class="top"><div><h1>Cost audit</h1><p>Spend, savings and what the agent proposes next. Read-only for Finance.</p></div></div>
+ <div class="grid g4"><div class="card kpi"><b>${inr(sp)}</b><span>Executed spend</span></div><div class="card kpi"><b style="color:var(--teal)">${inr(sv)}</b><span>Saved by transferring</span></div><div class="card kpi"><b>${inr(pend)}</b><span>Pending plans, projected</span></div><div class="card kpi"><b>${S.xfers.length?Math.round(S.xfers.filter(x=>x.type=='transfer').length/S.xfers.length*100):0}%</b><span>Actions that were transfers</span></div></div>
+ <div class="card scroll" style="margin-top:14px"><h3>Executed actions</h3><table><tr><th>ID</th><th>Product</th><th>Type</th><th>Route</th><th>Units</th><th>Cost</th><th>Saved</th></tr>${S.xfers.map(x=>`<tr><td>${x.id}</td><td>${x.p}</td><td>${x.type}</td><td>${x.from} → ${x.to}</td><td>${x.qty}</td><td>${inr(x.cost)}</td><td>${x.saved?inr(x.saved):'–'}</td></tr>`).join('')||'<tr><td colspan="7">Nothing executed yet. The manager approves plans first.</td></tr>'}</table></div>
+ <div class="card scroll" style="margin-top:14px"><h3>Unit economics</h3><table><tr><th>Product</th><th>Purchase cost</th><th>Transfer cost</th><th>List price</th></tr>${Object.keys(PR).map(p=>`<tr><td>${p}</td><td>${inr(PR[p].cost)}</td><td>${inr(TRANSFER_COST)}</td><td>${inr(PR[p].mrp)}</td></tr>`).join('')}</table></div>`}
+function aclV(){const c=RI[S.role];return `<div class="top"><div><h1>Roles and access</h1><p>What each role can do. Your column is highlighted.</p></div></div>
+ <div class="card scroll"><table><tr><th>Capability</th>${['mgr','staff','fin'].map(r=>`<th style="${r==S.role?'background:var(--amberBg);color:var(--amber)':''}">${ROLE[r]}</th>`).join('')}</tr>${PM.map(p=>`<tr><td>${p[0]}</td>${[2,3,4].map(i=>`<td style="${i==c?'background:var(--amberBg)':''}">${p[i]?'✓':'✗'}</td>`).join('')}</tr>`).join('')}<tr><td>Branch scope</td><td>All</td><td>Delhi only</td><td>All, read-only</td></tr></table></div>
+ <div class="card" style="margin-top:14px"><h3>Try a blocked action</h3><p style="color:var(--mute)">In the real build the FastAPI backend enforces this. Every attempt lands in the audit log.</p>${[['approve','approve a plan'],['audit','read the audit log'],['cost','view costs'],['run','run the agent']].map(a=>`<button class="btn" style="margin:0 6px 6px 0" onclick="tryAct('${a[0]}','${a[1]}')">Try to ${a[1]}</button>`).join('')}<button class="btn" onclick="tryAct('stock','update Chennai stock','Chennai')">Try to update Chennai stock</button></div>`}
+function tryAct(k,l,b){if(!can(k))return deny(l);if(b&&!inScope(b))return deny(l);log('Allowed: '+l);toast('Allowed: '+l)}
+render();
+</script>
+<script src="config.js"></script>
+<script src="api-mode.js"></script>
+</body>
+</html>
