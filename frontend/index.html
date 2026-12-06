@@ -201,8 +201,8 @@ const RI={mgr:2,staff:3,fin:4};
 const can=k=>{const r=PM.find(x=>x[1]==k);return !!(r&&S.role&&r[RI[S.role]])};
 const SC=()=>S.role=='staff'?'Delhi':null,inScope=b=>!SC()||b==SC();
 function deny(a){log('Blocked: '+a);toast('Access denied: your role cannot '+a+'.');render()}
-const NAVV=[['dash','Dashboard','dash'],['fc','Forecast','fc'],['stock','Stock entry','stock'],['rec','Recommendations','dash'],['tr','Transfers and orders','dash'],['cost','Cost audit','cost'],['evals','Evaluations','cost'],['ai','AI assistant','chat'],['acl','Roles and access','dash'],['how','How it works','dash'],['aud','Audit log','audit']];
-const VP={dash:'dash',fc:'fc',stock:'stock',rec:'dash',tr:'dash',cost:'cost',evals:'cost',ai:'chat',acl:'dash',how:'dash',aud:'audit'};
+const NAVV=[['dash','Dashboard','dash'],['fc','Forecast','fc'],['stock','Stock entry','stock'],['rec','Recommendations','dash'],['tr','Transfers and orders','dash'],['cost','Cost audit','cost'],['evals','Evaluations','cost'],['dataops','Data & Policies','run'],['ai','AI assistant','chat'],['acl','Roles and access','dash'],['how','How it works','dash'],['aud','Audit log','audit']];
+const VP={dash:'dash',fc:'fc',stock:'stock',rec:'dash',tr:'dash',cost:'cost',evals:'cost',dataops:'run',ai:'chat',acl:'dash',how:'dash',aud:'audit'};
 nav=function(){const U=USERS[S.role];const p=S.recs.filter(r=>r.status=='pending'&&(!SC()||r.to==SC()||r.from==SC())).length;
  document.getElementById('nav').innerHTML=NAVV.filter(v=>can(v[2])).map(([k,n])=>`<button class="${S.view==k?'on':''}" onclick="go('${k}')">${k=='rec'&&S.role=='staff'?'Branch plans':n}${k=='rec'&&p?`<span class="badge">${p}</span>`:''}</button>`).join('');
  document.querySelector('.role').innerHTML=`<b style="color:#fff">${U.n}</b><br>${ROLE[S.role]}<br><span class="tag t-amber" style="margin:6px 0;display:inline-block">${U.scope}</span><button class="btn" style="width:100%" onclick="signout()">Switch role</button>`};
@@ -214,7 +214,7 @@ render=function(){const m=document.getElementById('main');document.querySelector
  if(!S.role){m.innerHTML=login();return}
  nav();let h;
  if(!can(VP[S.view]))h=`<div class="card"><h2>Access denied</h2><p>${ROLE[S.role]} cannot open this page.</p></div>`;
- else h=({dash:S.role=='staff'?sdash:dash,fc:fcV,stock:stockV,rec:recV,tr:trV,cost:costV,evals:()=>window.evalsV(),ai,acl:aclV,how:howV,aud:audV})[S.view]();
+ else h=({dash:S.role=='staff'?sdash:dash,fc:fcV,stock:stockV,rec:recV,tr:trV,cost:costV,evals:()=>window.evalsV(),dataops:()=>window.dataopsV(),ai,acl:aclV,how:howV,aud:audV})[S.view]();
  m.innerHTML=banner()+h;if(S.view=='ai'){const c=document.getElementById('chat');if(c)c.scrollTop=1e5}};
 /* guarded actions */
 const _recv=recv;recv=function(i){const x=S.xfers[i];if(!can('recv'))return deny('receive deliveries');if(!inScope(x.to))return deny('receive stock at '+x.to);_recv(i)};
@@ -258,6 +258,7 @@ function costV(){const sp=S.xfers.reduce((a,x)=>a+x.cost,0),sv=S.xfers.reduce((a
  <div class="card scroll" style="margin-top:14px"><h3>Executed actions</h3><table><tr><th>ID</th><th>Product</th><th>Type</th><th>Route</th><th>Units</th><th>Cost</th><th>Saved</th></tr>${S.xfers.map(x=>`<tr><td>${x.id}</td><td>${x.p}</td><td>${x.type}</td><td>${x.from} → ${x.to}</td><td>${x.qty}</td><td>${inr(x.cost)}</td><td>${x.saved?inr(x.saved):'–'}</td></tr>`).join('')||'<tr><td colspan="7">Nothing executed yet. The manager approves plans first.</td></tr>'}</table></div>
  <div class="card scroll" style="margin-top:14px"><h3>Unit economics</h3><table><tr><th>Product</th><th>Purchase cost</th><th>Transfer cost</th><th>List price</th></tr>${Object.keys(PR).map(p=>`<tr><td>${p}</td><td>${inr(PR[p].cost)}</td><td>${inr(TRANSFER_COST)}</td><td>${inr(PR[p].mrp)}</td></tr>`).join('')}</table></div>`}
 function evalsV(){return '<div class="card"><h3>Evaluations</h3><p>Connect to the FastAPI backend to run RAG &amp; ML benchmarks.</p></div>'}
+function dataopsV(){return '<div class="card"><h3>Data &amp; Policies</h3><p>Connect to the FastAPI backend to upload CSV datasets, manage RAG SOPs, and retrain models.</p></div>'}
 function aclV(){const c=RI[S.role];return `<div class="top"><div><h1>Roles and access</h1><p>What each role can do. Your column is highlighted.</p></div></div>
  <div class="card scroll"><table><tr><th>Capability</th>${['mgr','staff','fin'].map(r=>`<th style="${r==S.role?'background:var(--amberBg);color:var(--amber)':''}">${ROLE[r]}</th>`).join('')}</tr>${PM.map(p=>`<tr><td>${p[0]}</td>${[2,3,4].map(i=>`<td style="${i==c?'background:var(--amberBg)':''}">${p[i]?'✓':'✗'}</td>`).join('')}</tr>`).join('')}<tr><td>Branch scope</td><td>All</td><td>Delhi only</td><td>All, read-only</td></tr></table></div>
  <div class="card" style="margin-top:14px"><h3>Try a blocked action</h3><p style="color:var(--mute)">In the real build the FastAPI backend enforces this. Every attempt lands in the audit log.</p>${[['approve','approve a plan'],['audit','read the audit log'],['cost','view costs'],['run','run the agent']].map(a=>`<button class="btn" style="margin:0 6px 6px 0" onclick="tryAct('${a[0]}','${a[1]}')">Try to ${a[1]}</button>`).join('')}<button class="btn" onclick="tryAct('stock','update Chennai stock','Chennai')">Try to update Chennai stock</button></div>`}

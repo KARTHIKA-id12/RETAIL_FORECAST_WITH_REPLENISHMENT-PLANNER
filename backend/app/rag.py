@@ -118,3 +118,50 @@ def store(refresh: bool = False) -> PolicyStore:
     if _store is None or refresh:
         _store = PolicyStore()
     return _store
+
+
+CORE_POLICIES = {
+    "inventory_policy.md",
+    "replenishment_guidelines.md",
+    "supplier_info.md",
+    "transfer_economics.md",
+    "rbac_governance.md",
+}
+
+
+def list_policies() -> list[dict]:
+    st = store()
+    out = []
+    for f in sorted(C.POLICY_DIR.glob("*.md")):
+        out.append({
+            "filename": f.name,
+            "bytes": f.stat().st_size,
+            "chunks": sum(1 for c in st.chunks if c["source"] == f.name),
+            "core": f.name in CORE_POLICIES,
+        })
+    return out
+
+
+def save_policy(filename: str, content: str) -> dict:
+    clean_name = filename.strip().split("/")[-1].split("\\")[-1]
+    if not re.match(r"^[A-Za-z0-9_-]{2,60}\.md$", clean_name):
+        raise ValueError("Filename must be alphanumeric/underscore/hyphen ending in .md")
+    sanitized = sanitize_doc(content).strip()
+    if len(sanitized) < 30:
+        raise ValueError("Policy document content is too short after sanitization (min 30 chars)")
+    target = C.POLICY_DIR / clean_name
+    target.write_text(sanitized + "\n", encoding="utf-8")
+    st = store(refresh=True)
+    return {"filename": clean_name, "backend": st.backend, "total_chunks": len(st.chunks)}
+
+
+def delete_policy(filename: str) -> dict:
+    clean_name = filename.strip().split("/")[-1].split("\\")[-1]
+    if clean_name in CORE_POLICIES:
+        raise ValueError("Core policy documents cannot be deleted")
+    target = C.POLICY_DIR / clean_name
+    if not target.exists():
+        raise FileNotFoundError(clean_name)
+    target.unlink()
+    st = store(refresh=True)
+    return {"deleted": clean_name, "backend": st.backend, "total_chunks": len(st.chunks)}

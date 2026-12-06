@@ -10,6 +10,7 @@ Generates a multi-table dataset in DATA_DIR:
 """
 import csv
 import datetime as dt
+import io
 import math
 import random
 from pathlib import Path
@@ -181,3 +182,72 @@ def summary(data_dir: Path | None = None) -> dict:
         "suppliers": len(read_csv(d / "suppliers.csv")),
         "files": files,
     }
+
+
+def parse_sales_csv(
+    csv_text: str,
+    valid_branches: set[str],
+    valid_products: set[str],
+    default_prices: dict[str, float],
+) -> list[dict]:
+    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    cols = set(reader.fieldnames or [])
+    missing = {"date", "branch", "product", "units"} - cols
+    if missing:
+        raise ValueError(f"Missing required CSV columns: {', '.join(sorted(missing))}")
+    rows = []
+    for idx, r in enumerate(reader, 1):
+        try:
+            d = dt.date.fromisoformat((r.get("date") or "").strip())
+            b = (r.get("branch") or "").strip()
+            p = (r.get("product") or "").strip()
+            u = int((r.get("units") or "").strip())
+        except Exception as e:
+            raise ValueError(f"Row {idx} invalid format: {e}") from e
+        if b not in valid_branches or p not in valid_products:
+            raise ValueError(f"Row {idx} unknown branch '{b}' or product '{p}'")
+        if u < 0:
+            raise ValueError(f"Row {idx} units must be >= 0")
+        price = float(r.get("unit_price") or default_prices.get(p, 0.0))
+        promo = bool(int(r.get("promo_flag") or 0))
+        holiday = bool(int(r.get("holiday_flag") or 0))
+        stockout = bool(int(r.get("stockout_flag") or 0))
+        rows.append({
+            "date": d.isoformat(),
+            "branch": b,
+            "product": p,
+            "units": u,
+            "unit_price": round(price, 2),
+            "promo_flag": int(promo),
+            "holiday_flag": int(holiday),
+            "stockout_flag": int(stockout),
+            "revenue": round(u * price, 2),
+        })
+    if not rows:
+        raise ValueError("CSV contains no data rows")
+    return rows
+
+
+def parse_inventory_csv(csv_text: str, valid_branches: set[str], valid_products: set[str]) -> list[dict]:
+    reader = csv.DictReader(io.StringIO(csv_text.strip()))
+    cols = set(reader.fieldnames or [])
+    missing = {"branch", "product", "stock"} - cols
+    if missing:
+        raise ValueError(f"Missing required CSV columns: {', '.join(sorted(missing))}")
+    rows = []
+    for idx, r in enumerate(reader, 1):
+        b = (r.get("branch") or "").strip()
+        p = (r.get("product") or "").strip()
+        try:
+            st = int((r.get("stock") or "").strip())
+            pend = int((r.get("pending") or "0").strip())
+        except Exception as e:
+            raise ValueError(f"Row {idx} invalid integer: {e}") from e
+        if b not in valid_branches or p not in valid_products:
+            raise ValueError(f"Row {idx} unknown branch '{b}' or product '{p}'")
+        if st < 0 or pend < 0:
+            raise ValueError(f"Row {idx} stock and pending must be >= 0")
+        rows.append({"branch": b, "product": p, "stock": st, "pending": pend})
+    if not rows:
+        raise ValueError("CSV contains no data rows")
+    return rows

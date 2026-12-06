@@ -1,16 +1,17 @@
 """FastAPI service: REST API for the StockSense UI, LangGraph replenishment agent, ML forecasting, and RAG assistant."""
 from contextlib import asynccontextmanager
+import datetime as dt
 import json
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import agent, assistant, config as C, dataset, evals, llm, planner
+from . import agent, assistant, config as C, dataset, evals, llm, planner, rag
 from .db import (AgentRun, Audit, Base, Branch, Event, Inventory, Product, Proposal,
-                 SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
+                 Sale, SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
 from .forecasting import clear_cache, get_forecast
 from .guardrails import check_input
 from .rag import store
@@ -136,6 +137,129 @@ def dataset_reload(regenerate: bool = Query(False), user=Depends(require("run"))
     clear_cache()
     audit(db, user, "dataset reloaded", f"regenerate={regenerate}")
     return {"ok": True, "summary": dataset.summary()}
+
+
+@app.post("/dataset/upload/sales")
+async def upload_sales_csv(
+    file: UploadFile = File(...),
+    mode: str = Query("append", pattern="^(append|replace)$"),
+    persist_csv: bool = Query(True),
+    user=Depends(require("run")),
+    db=Depends(get_db),
+):
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
+    valid_products = {p.name: p.mrp for p in db.query(Product)}
+    try:
+        parsed = dataset.parse_sales_csv(raw, valid_branches, set(valid_products.keys()) or set(C.PRODUCTS), valid_products)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    if mode == "replace":
+        db.query(Sale).delete()
+    objs = [
+        Sale(
+            date=dt.date.fromisoformat(r["date"]),
+            branch=r["branch"],
+            product=r["product"],
+            units=r["units"],
+            unit_price=r["unit_price"],
+            promo_flag=bool(r["promo_flag"]),
+            holiday_flag=bool(r["holiday_flag"]),
+            stockout_flag=bool(r["stockout_flag"]),
+        )
+        for r in parsed
+    ]
+    db.bulk_save_objects(objs)
+    db.commit()
+
+    if persist_csv:
+        sales_path = C.DATA_DIR / "sales_history.csv"
+        existing = [] if mode == "replace" or not sales_path.exists() else dataset.read_csv(sales_path)
+        fields = ["date", "branch", "product", "units", "unit_price", "promo_flag", "holiday_flag", "stockout_flag", "revenue"]
+        dataset._write_csv(sales_path, fields, existing + parsed)
+
+    invalidate_pending(db)
+    clear_cache()
+    audit(db, user, "sales csv uploaded", f"{file.filename}: {len(parsed)} rows ({mode})")
+    return {"ok": True, "rows_ingested": len(parsed), "mode": mode, "total_db_sales": db.query(Sale).count()}
+
+
+@app.post("/dataset/upload/inventory")
+async def upload_inventory_csv(
+    file: UploadFile = File(...),
+    persist_csv: bool = Query(True),
+    user=Depends(require("run")),
+    db=Depends(get_db),
+):
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
+    valid_products = {p.name for p in db.query(Product)} or set(C.PRODUCTS)
+    try:
+        parsed = dataset.parse_inventory_csv(raw, valid_branches, valid_products)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+    for r in parsed:
+        inv = db.query(Inventory).filter_by(branch=r["branch"], product=r["product"]).first()
+        if inv:
+            inv.stock, inv.pending = r["stock"], r["pending"]
+        else:
+            db.add(Inventory(**r))
+    db.commit()
+
+    if persist_csv:
+        inv_rows = [
+            {"branch": i.branch, "product": i.product, "stock": i.stock, "pending": i.pending}
+            for i in db.query(Inventory).order_by(Inventory.product, Inventory.branch)
+        ]
+        dataset._write_csv(C.DATA_DIR / "inventory_snapshot.csv", ["branch", "product", "stock", "pending"], inv_rows)
+
+    invalidate_pending(db)
+    audit(db, user, "inventory csv uploaded", f"{file.filename}: {len(parsed)} rows")
+    return {"ok": True, "rows_updated": len(parsed)}
+
+
+@app.get("/policies/list")
+def policies_list(user=Depends(require("chat"))):
+    st = store()
+    return {"backend": st.backend, "total_chunks": len(st.chunks), "policies": rag.list_policies()}
+
+
+@app.post("/policies/upload")
+async def policies_upload(file: UploadFile = File(...), user=Depends(require("run")), db=Depends(get_db)):
+    content = (await file.read()).decode("utf-8", errors="replace")
+    try:
+        res = rag.save_policy(file.filename or "custom_policy.md", content)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    audit(db, user, "policy uploaded", f"{res['filename']} -> {res['total_chunks']} chunks ({res['backend']})")
+    return {"ok": True, **res}
+
+
+@app.delete("/policies/{filename}")
+def policies_delete(filename: str, user=Depends(require("run")), db=Depends(get_db)):
+    try:
+        res = rag.delete_policy(filename)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Policy file not found")
+    audit(db, user, "policy deleted", f"{filename} -> {res['total_chunks']} chunks")
+    return {"ok": True, **res}
+
+
+@app.post("/models/retrain")
+def retrain_models(user=Depends(require("run")), db=Depends(get_db)):
+    clear_cache()
+    fc_rep = evals.evaluate_forecasting(db)
+    st = store(refresh=True)
+    audit(db, user, "models retrained", f"mean_wape={fc_rep['mean_wape']}%, rag_chunks={len(st.chunks)}")
+    return {
+        "ok": True,
+        "forecasting": {k: v for k, v in fc_rep.items() if k != "scorecard"},
+        "rag": {"backend": st.backend, "chunks": len(st.chunks)},
+    }
 
 
 # ---------- data ----------

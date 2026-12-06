@@ -173,3 +173,53 @@ def test_evals_suite_and_rbac(client):
 
     gd = rep["guardrails"]
     assert gd["pass_rate"] == 1.0
+
+
+def test_live_csv_policy_upload_and_retrain(client):
+    mgr, staff = login(client, "karthika"), login(client, "ravi")
+
+    # 1. Sales CSV upload (RBAC enforced + persists to DB without mutating repo data CSV via persist_csv=false)
+    sales_csv = "date,branch,product,units\n2026-12-05,Delhi,Headphones,95\n"
+    assert client.post(
+        "/dataset/upload/sales?persist_csv=false",
+        files={"file": ("extra_sales.csv", sales_csv.encode(), "text/csv")},
+        headers=staff,
+    ).status_code == 403
+    up_s = client.post(
+        "/dataset/upload/sales?persist_csv=false",
+        files={"file": ("extra_sales.csv", sales_csv.encode(), "text/csv")},
+        headers=mgr,
+    )
+    assert up_s.status_code == 200 and up_s.json()["rows_ingested"] == 1
+
+    # Invalid CSV raises 400
+    bad_csv = "date,branch,units\n2026-12-05,Delhi,10\n"
+    assert client.post(
+        "/dataset/upload/sales?persist_csv=false",
+        files={"file": ("bad.csv", bad_csv.encode(), "text/csv")},
+        headers=mgr,
+    ).status_code == 400
+
+    # 2. Policy upload -> immediate ChromaDB re-index -> semantic search -> cleanup delete
+    custom_md = "# Warranty Returns Policy\n\n## Express Replacement\nDefective Smartwatches under 14 days receive express branch replacement.\n"
+    up_p = client.post(
+        "/policies/upload",
+        files={"file": ("warranty_test_sop.md", custom_md.encode(), "text/markdown")},
+        headers=mgr,
+    )
+    assert up_p.status_code == 200 and up_p.json()["filename"] == "warranty_test_sop.md"
+    try:
+        listed = client.get("/policies/list", headers=mgr).json()
+        assert any(p["filename"] == "warranty_test_sop.md" for p in listed["policies"])
+        hit = client.get("/rag/search?q=Defective%20Smartwatches%20express%20replacement&k=3", headers=mgr).json()
+        assert any(d["source"] == "warranty_test_sop.md" for d in hit["results"])
+    finally:
+        dl = client.delete("/policies/warranty_test_sop.md", headers=mgr)
+        assert dl.status_code == 200
+
+    # 3. Retrain models & re-index RAG
+    assert client.post("/models/retrain", headers=staff).status_code == 403
+    rt = client.post("/models/retrain", headers=mgr)
+    assert rt.status_code == 200
+    assert rt.json()["forecasting"]["series_evaluated"] == 24
+    assert rt.json()["rag"]["backend"].startswith("chromadb+")

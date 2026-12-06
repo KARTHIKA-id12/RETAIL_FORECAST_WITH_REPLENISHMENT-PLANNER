@@ -34,6 +34,26 @@
     return r.json();
   }
 
+  async function apiUpload(path, formData) {
+    let r;
+    try {
+      r = await fetch(API + path, {
+        method: 'POST',
+        headers: TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {},
+        body: formData,
+      });
+    } catch (e) {
+      toast('Cannot reach the backend at ' + API);
+      throw e;
+    }
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      toast(typeof e.detail === 'string' ? e.detail : 'Upload failed');
+      throw e;
+    }
+    return r.json();
+  }
+
   const FCC = {};
   const mapRec = p => ({
     id: p.id, p: p.product, type: p.type, from: p.from_branch, to: p.to_branch,
@@ -126,6 +146,9 @@
     S.role = null;
     S.aiStatus = null;
     S.datasetInfo = null;
+    S.evalsReport = null;
+    S.policiesList = null;
+    S.retrainResult = null;
     S.chat = [];
     render();
   };
@@ -378,5 +401,121 @@
       `<div class="card" style="margin-top:14px"><h3>Model Win Distribution &amp; Guardrails</h3><div style="margin-bottom:8px">${wins}</div><div>${gdTags}</div></div>` +
       `<div class="card scroll" style="margin-top:14px"><h3>RAG Retrieval Quality (${rag.backend}, ${rag.chunks_indexed} chunks)</h3><table><tr><th>Query</th><th>Expected</th><th>Retrieved (Top-${rag.k})</th><th>Hit</th><th>MRR</th><th>Top Score</th></tr>${ragRows}</table></div>` +
       `<div class="card scroll" style="margin-top:14px"><h3>Cross-SKU ML Backtest Scorecard (${fc.series_evaluated} series · Mean MAE ${fc.mean_mae})</h3><table><tr><th>Product</th><th>Branch</th><th>Selected Model</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>7d Forecast</th><th>90% CI</th></tr>${fcRows}</table></div>`;
+  };
+
+  async function loadPolicies() {
+    if (!TOKEN) return;
+    try {
+      S.policiesList = await api('/policies/list');
+      render();
+    } catch (e) {}
+  }
+
+  window.uploadCsvData = async function (kind) {
+    const inp = document.getElementById(kind === 'sales' ? 'salesCsvFile' : 'invCsvFile');
+    if (!inp || !inp.files || !inp.files[0]) return toast('Choose a CSV file first.');
+    const fd = new FormData();
+    fd.append('file', inp.files[0]);
+    const modeEl = document.getElementById('salesMode');
+    const qs = kind === 'sales' && modeEl ? `?mode=${encodeURIComponent(modeEl.value)}` : '';
+    try {
+      const res = await apiUpload(`/dataset/upload/${kind}${qs}`, fd);
+      toast(kind === 'sales' ? `Ingested ${res.rows_ingested} sales rows.` : `Updated ${res.rows_updated} inventory rows.`);
+      S.evalsReport = null;
+      await sync();
+      refreshStatus();
+    } catch (e) {}
+  };
+
+  window.uploadPolicyDoc = async function () {
+    const inp = document.getElementById('polFile');
+    const nameEl = document.getElementById('polName');
+    const textEl = document.getElementById('polText');
+    const fd = new FormData();
+    if (inp && inp.files && inp.files[0]) {
+      fd.append('file', inp.files[0]);
+    } else if (nameEl && textEl && nameEl.value.trim() && textEl.value.trim()) {
+      const fname = nameEl.value.trim().endsWith('.md') ? nameEl.value.trim() : nameEl.value.trim() + '.md';
+      fd.append('file', new Blob([textEl.value], { type: 'text/markdown' }), fname);
+    } else {
+      return toast('Select a .md file or enter a filename and policy text.');
+    }
+    try {
+      const res = await apiUpload('/policies/upload', fd);
+      toast(`Indexed ${res.filename} (${res.total_chunks} total ChromaDB chunks).`);
+      await loadPolicies();
+      refreshStatus();
+    } catch (e) {}
+  };
+
+  window.deletePolicyDoc = async function (fname) {
+    try {
+      await api(`/policies/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+      toast(`Deleted ${fname} and re-indexed RAG.`);
+      await loadPolicies();
+      refreshStatus();
+    } catch (e) {}
+  };
+
+  window.retrainModels = async function () {
+    S.retraining = true;
+    render();
+    try {
+      const res = await api('/models/retrain', { method: 'POST' });
+      S.retrainResult = res;
+      S.evalsReport = null;
+      toast(`Retrained 24 models (Mean WAPE ${res.forecasting.mean_wape}%) & re-indexed ${res.rag.chunks} RAG chunks.`);
+      await sync();
+      refreshStatus();
+    } catch (e) {}
+    S.retraining = false;
+    render();
+  };
+
+  window.dataopsV = function () {
+    if (!S.policiesList) {
+      setTimeout(() => { if (!S.policiesList) loadPolicies(); }, 10);
+    }
+    const pol = S.policiesList;
+    const polRows = pol && pol.policies
+      ? pol.policies.map(p => `<tr><td>${p.filename}</td><td>${p.chunks}</td><td>${p.bytes} B</td><td>${p.core ? '<span class="tag t-blue">Core</span>' : `<button class="btn bad" onclick="deletePolicyDoc('${p.filename}')">Delete</button>`}</td></tr>`).join('')
+      : '<tr><td colspan="4">Loading policies...</td></tr>';
+    const rt = S.retrainResult;
+    const rtHtml = rt
+      ? `<div style="margin-top:10px;padding:8px;border-radius:8px;background:var(--bg);font-size:12px">Last retrain: Mean WAPE <b>${rt.forecasting.mean_wape}%</b> · Mean MAE <b>${rt.forecasting.mean_mae}</b> · RAG <b>${rt.rag.backend}</b> (${rt.rag.chunks} chunks)</div>`
+      : '';
+    return `<div class="top"><div><h1>Data &amp; Policy Operations</h1><p>Upload live sales/inventory CSVs, manage ChromaDB SOP documents, and retrain ML models</p></div>` +
+      `<button class="btn pri" onclick="retrainModels()" ${S.retraining ? 'disabled' : ''}>${S.retraining ? 'Retraining...' : 'Retrain Models &amp; Re-index RAG'}</button></div>` +
+      rtHtml +
+      `<div class="grid g2" style="margin-top:14px">
+        <div class="card"><h3>Upload Sales or Inventory CSV</h3>
+          <div style="margin-bottom:12px">
+            <label style="display:block;font-weight:500;margin-bottom:4px">Sales CSV (<code>date,branch,product,units</code>)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input id="salesCsvFile" type="file" accept=".csv" style="flex:1">
+              <select id="salesMode"><option value="append">Append rows</option><option value="replace">Replace all</option></select>
+              <button class="btn pri" onclick="uploadCsvData('sales')">Upload Sales</button>
+            </div>
+          </div>
+          <div>
+            <label style="display:block;font-weight:500;margin-bottom:4px">Inventory CSV (<code>branch,product,stock,pending</code>)</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input id="invCsvFile" type="file" accept=".csv" style="flex:1">
+              <button class="btn pri" onclick="uploadCsvData('inventory')">Upload Inventory</button>
+            </div>
+          </div>
+        </div>
+        <div class="card"><h3>Add or Upload Policy SOP (.md → ChromaDB)</h3>
+          <div style="display:grid;gap:8px">
+            <input id="polFile" type="file" accept=".md">
+            <small style="color:var(--mute)">Or draft a new policy markdown directly:</small>
+            <input id="polName" placeholder="e.g. cold_chain_policy.md">
+            <textarea id="polText" rows="3" style="font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 10px;border-radius:7px" placeholder="## Rule&#10;Write at least 30 characters of policy guidance..."></textarea>
+            <button class="btn pri" onclick="uploadPolicyDoc()">Upload &amp; Re-index ChromaDB</button>
+          </div>
+        </div>
+      </div>` +
+      `<div class="card scroll" style="margin-top:14px"><h3>Indexed RAG Policy Documents (${pol ? `${pol.backend} · ${pol.total_chunks} chunks` : 'loading'})</h3>` +
+      `<table><tr><th>Filename</th><th>Chunks</th><th>Size</th><th></th></tr>${polRows}</table></div>`;
   };
 })();
