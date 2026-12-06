@@ -294,7 +294,7 @@ def test_security_hardening_headers_rate_limit_and_prod_check(client, monkeypatc
     # Health check verifies DB & security headers
     h = client.get("/health")
     assert h.status_code == 200
-    assert h.json()["db"] == "connected" and h.json()["version"] == "0.7"
+    assert h.json()["db"] == "connected" and h.json()["version"] == "0.8"
     assert h.headers.get("X-Content-Type-Options") == "nosniff"
     assert h.headers.get("X-Frame-Options") == "DENY"
     assert h.headers.get("X-Request-ID")

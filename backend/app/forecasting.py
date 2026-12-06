@@ -184,11 +184,12 @@ def _select_and_forecast(values: np.ndarray, start_date: dt.date, horizon: int =
 def base_forecast(db, branch: str, product: str) -> dict:
     key = (branch, product)
     if key not in _cache:
-        today = dt.date.today()
-        start = today - dt.timedelta(days=364)
-        hist = _series(db, branch, product, start, today)
+        max_date = db.query(func.max(Sale.date)).filter(Sale.branch == branch, Sale.product == product).scalar()
+        anchor = max_date or dt.date.today()
+        start = anchor - dt.timedelta(days=364)
+        hist = _series(db, branch, product, start, anchor)
         res = _select_and_forecast(hist.values, start, HORIZON)
-        ly = _series(db, branch, product, today + dt.timedelta(days=1 - 364), today + dt.timedelta(days=7 - 364))
+        ly = _series(db, branch, product, anchor + dt.timedelta(days=1 - 364), anchor + dt.timedelta(days=7 - 364))
         _cache[key] = {
             "history": hist.values[-14:],
             "history_days": int((hist > 0).sum()),

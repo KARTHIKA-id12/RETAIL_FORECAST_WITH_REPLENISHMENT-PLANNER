@@ -43,7 +43,7 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="StockSense: Retail Demand Forecast & Replenishment Planner", version="0.7", lifespan=lifespan)
+app = FastAPI(title="StockSense: Retail Demand Forecast & Replenishment Planner", version="0.8", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=C.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 ROLE_SHORT = {"manager": "mgr", "staff": "staff", "finance": "fin"}
 
@@ -139,9 +139,9 @@ def me(user=Depends(current_user)):
 def health(db=Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
-        return {"status": "ok", "version": "0.7", "db": "connected", "environment": C.ENVIRONMENT}
+        return {"status": "ok", "version": "0.8", "db": "connected", "environment": C.ENVIRONMENT}
     except Exception:
-        return JSONResponse({"status": "degraded", "version": "0.7", "db": "error"}, status_code=503)
+        return JSONResponse({"status": "degraded", "version": "0.8", "db": "error"}, status_code=503)
 
 
 @app.get("/ai/status")
