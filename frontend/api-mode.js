@@ -276,8 +276,15 @@
   window.spB = v => { if (!inScope(v)) return deny('log stock for ' + v); S.sp.b = v; render(); };
 
   window.signin = async function (r) {
+    const pwEl = document.getElementById('loginPw');
+    const password = pwEl ? pwEl.value : '';
+    if (!password) {
+      toast('Enter the account password to sign in.');
+      if (pwEl) pwEl.focus();
+      return;
+    }
     try {
-      const res = await api('/auth/login', { method: 'POST', body: { username: ROLEMAP[r], password: 'demo123' } });
+      const res = await api('/auth/login', { method: 'POST', body: { username: ROLEMAP[r], password } });
       TOKEN = res.access_token;
       S.role = RESTRICT[res.role_name];
       S.view = 'dash';
@@ -543,6 +550,7 @@
   /* ---------- Views ---------- */
   function loginView() {
     return `<div style="max-width:980px;margin:6vh auto"><h1 style="font-size:30px">StockSense</h1><p style="color:var(--mute)">Choose a role to sign in. Each role authenticates via JWT and sees server-enforced pages, data, and actions.</p>` +
+      `<div class="card" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="loginPw" style="font-weight:500">Account Password</label><input id="loginPw" type="password" autocomplete="current-password" placeholder="Enter your account password" style="flex:1;min-width:220px"><small style="color:var(--mute)">Verified server-side via PBKDF2 + JWT.</small></div>` +
       `<div class="grid g3" style="margin-top:16px">${['mgr', 'staff', 'fin'].map(r => `<div class="card"><h3>${ROLE[r]}</h3><p style="margin:0 0 8px"><b>${USERS[r].n}</b> · ${USERS[r].scope}</p><p style="color:var(--mute)">${BLURB[r]}</p>${PM.map(p => `<div style="${p[RI[r]] ? '' : 'color:var(--mute);text-decoration:line-through'}">${p[RI[r]] ? '✓' : '✗'} ${p[0]}</div>`).join('')}<button class="btn pri" style="margin-top:12px;width:100%" onclick="signin('${r}')">Sign in as ${USERS[r].n}</button></div>`).join('')}</div></div>`;
   }
 

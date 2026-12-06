@@ -8,7 +8,7 @@ Multi-branch retail inventory intelligence platform powered by **ML Demand Forec
 
 - **Version Changelogs & Roadmap (`versions/`):**
   - Full 8-phase evolution plan: [`versions/ROADMAP.md`](versions/ROADMAP.md)
-  - Release notes per iteration: [`versions/version1.md`](versions/version1.md) (`v0.1`), [`versions/version2.md`](versions/version2.md) (`v0.2`), [`versions/version3.md`](versions/version3.md) (`v0.3`), [`versions/version4.md`](versions/version4.md) (`v0.4`), [`versions/version5.md`](versions/version5.md) (`v0.5`), [`versions/version6.md`](versions/version6.md) (`v0.6`), ...
+  - Release notes per iteration: [`versions/version1.md`](versions/version1.md) (`v0.1`), [`versions/version2.md`](versions/version2.md) (`v0.2`), [`versions/version3.md`](versions/version3.md) (`v0.3`), [`versions/version4.md`](versions/version4.md) (`v0.4`), [`versions/version5.md`](versions/version5.md) (`v0.5`), [`versions/version6.md`](versions/version6.md) (`v0.6`), [`versions/version7.md`](versions/version7.md) (`v0.7`), ...
 - **R&D Presentation (Root Folder):**
   - [`powerpoint_ppt(RND)/RETAIL DEMAND FORECAST AND REPLENISHMENT PLANNER.pdf`](powerpoint_ppt(RND)/RETAIL%20DEMAND%20FORECAST%20AND%20REPLENISHMENT%20PLANNER.pdf)
 - **System Architecture & Deployment Plan:**
@@ -77,7 +77,7 @@ Detailed updates for each phase live in [`versions/`](versions/) ([`versions/ROA
 | **4** | `v0.4` | GenAI & ML Evaluation Suite (RAG + Forecast Benchmarks) | Completed | [`versions/version4.md`](versions/version4.md) |
 | **5** | `v0.5` | Live CSV Dataset & Policy SOP Upload + Retraining | Completed | [`versions/version5.md`](versions/version5.md) |
 | **6** | `v0.6` | Pure API-Driven Frontend & Interactive What-If Simulator | Completed | [`versions/version6.md`](versions/version6.md) |
-| **7** | `v0.7` | Production Persistence, PostgreSQL + Docker & Security Hardening | Planned | `versions/version7.md` |
+| **7** | `v0.7` | Production Persistence, PostgreSQL + Docker & Security Hardening | Completed | [`versions/version7.md`](versions/version7.md) |
 | **8** | `v0.8` | Final Release Polish, Benchmarks & Portfolio Packaging | Planned | `versions/version8.md` |
 
 ---

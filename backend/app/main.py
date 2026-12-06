@@ -2,26 +2,38 @@
 from contextlib import asynccontextmanager
 import datetime as dt
 import json
+import logging
+import time
 from typing import Optional
+import uuid
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 
 from . import agent, assistant, config as C, dataset, evals, llm, planner, rag
 from .db import (AgentRun, Audit, Base, Branch, Event, Inventory, Product, Proposal,
                  Sale, SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
 from .forecasting import clear_cache, get_forecast
 from .guardrails import check_input
+from .logging_cfg import configure_logging
 from .rag import store
-from .security import (ALL_PERMS, PERMS, check_scope, current_user, in_scope, make_token, require, verify_password)
+from .security import (ALL_PERMS, PERMS, check_login_rate_limit, check_scope, clear_login_rate_limit,
+                       current_user, in_scope, make_token, record_failed_login, require,
+                       validate_production_config, verify_password)
 from .seed import load_from_dataset, seed
 from .services import (cost_map, execute_proposal, invalidate_pending, receive_transfer, rows_with_forecast)
+
+log = logging.getLogger("api")
 
 
 @asynccontextmanager
 async def lifespan(app):
+    configure_logging()
+    validate_production_config()
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         seed(db)
@@ -31,9 +43,40 @@ async def lifespan(app):
     yield
 
 
-app = FastAPI(title="StockSense: Retail Demand Forecast & Replenishment Planner", version="0.2", lifespan=lifespan)
+app = FastAPI(title="StockSense: Retail Demand Forecast & Replenishment Planner", version="0.7", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=C.CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 ROLE_SHORT = {"manager": "mgr", "staff": "staff", "finance": "fin"}
+
+
+@app.middleware("http")
+async def security_and_logging_middleware(request: Request, call_next):
+    req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    t0 = time.monotonic()
+    response = await call_next(request)
+    dur_ms = round((time.monotonic() - t0) * 1000, 1)
+    response.headers["X-Request-ID"] = req_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    log.info(
+        f"{request.method} {request.url.path} -> {response.status_code}",
+        extra={
+            "request_id": req_id,
+            "method": request.method,
+            "path": request.url.path,
+            "status_code": response.status_code,
+            "duration_ms": dur_ms,
+            "client_ip": request.client.host if request.client else "-",
+        },
+    )
+    return response
+
+
+async def _read_bounded_upload(file: UploadFile) -> str:
+    data = await file.read()
+    if len(data) > C.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"File exceeds maximum allowed size ({C.MAX_UPLOAD_BYTES} bytes)")
+    return data.decode("utf-8", errors="replace")
 
 
 def prop_out(p: Proposal, user: User) -> dict:
@@ -70,11 +113,15 @@ class Login(BaseModel):
 
 
 @app.post("/auth/login")
-def login(body: Login, db=Depends(get_db)):
+def login(body: Login, request: Request, db=Depends(get_db)):
+    rate_key = f"{request.client.host if request.client else 'local'}:{body.username.lower()}"
+    check_login_rate_limit(rate_key)
     u = db.query(User).filter_by(username=body.username.lower()).first()
     if not u or not verify_password(body.password, u.password_hash):
+        record_failed_login(rate_key)
         audit(db, None, "login failed", body.username, False)
         raise HTTPException(401, "Wrong username or password")
+    clear_login_rate_limit(rate_key)
     audit(db, u, "login")
     return {
         "access_token": make_token(u), "role": ROLE_SHORT[u.role], "role_name": u.role,
@@ -89,8 +136,12 @@ def me(user=Depends(current_user)):
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok", "version": "0.2"}
+def health(db=Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ok", "version": "0.7", "db": "connected", "environment": C.ENVIRONMENT}
+    except Exception:
+        return JSONResponse({"status": "degraded", "version": "0.7", "db": "error"}, status_code=503)
 
 
 @app.get("/ai/status")
@@ -147,7 +198,7 @@ async def upload_sales_csv(
     user=Depends(require("run")),
     db=Depends(get_db),
 ):
-    raw = (await file.read()).decode("utf-8", errors="replace")
+    raw = await _read_bounded_upload(file)
     valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
     valid_products = {p.name: p.mrp for p in db.query(Product)}
     try:
@@ -192,7 +243,7 @@ async def upload_inventory_csv(
     user=Depends(require("run")),
     db=Depends(get_db),
 ):
-    raw = (await file.read()).decode("utf-8", errors="replace")
+    raw = await _read_bounded_upload(file)
     valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
     valid_products = {p.name for p in db.query(Product)} or set(C.PRODUCTS)
     try:
@@ -228,7 +279,7 @@ def policies_list(user=Depends(require("chat"))):
 
 @app.post("/policies/upload")
 async def policies_upload(file: UploadFile = File(...), user=Depends(require("run")), db=Depends(get_db)):
-    content = (await file.read()).decode("utf-8", errors="replace")
+    content = await _read_bounded_upload(file)
     try:
         res = rag.save_policy(file.filename or "custom_policy.md", content)
     except ValueError as e:

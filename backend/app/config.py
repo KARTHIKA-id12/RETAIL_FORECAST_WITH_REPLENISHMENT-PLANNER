@@ -14,6 +14,12 @@ except ImportError:
     pass
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./planner.db")  # postgresql+psycopg2://... for PostgreSQL
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development")               # development | production
+LOG_FORMAT = os.getenv("LOG_FORMAT", "json")                        # json | text
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
+LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "10"))
+LOGIN_WINDOW_SEC = int(os.getenv("LOGIN_WINDOW_SEC", "60"))
 JWT_SECRET = os.getenv("JWT_SECRET", "dev-only-change-me-at-least-32-bytes-key")
 JWT_MINUTES = int(os.getenv("JWT_MINUTES", "480"))
 

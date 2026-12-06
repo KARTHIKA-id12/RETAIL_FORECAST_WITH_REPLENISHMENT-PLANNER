@@ -17,8 +17,11 @@ ARG EMBED_MODEL=sentence-transformers/all-MiniLM-L6-v2
 RUN python -c "import os; from huggingface_hub import snapshot_download as d; d('${LLM_MODEL}'); d('${EMBED_MODEL}')"
 ENV LLM_MODEL=${LLM_MODEL} EMBED_MODEL=${EMBED_MODEL} LLM_PROVIDER=transformers HF_HUB_OFFLINE=1
 
+COPY alembic.ini ./
+COPY alembic alembic
+COPY scripts scripts
 COPY app app
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
   CMD python -c "import urllib.request as u; u.urlopen('http://localhost:8000/health', timeout=4)"
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]

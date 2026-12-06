@@ -14,8 +14,10 @@ services:
         EMBED_MODEL: ${EMBED_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
     environment:
       DATABASE_URL: postgresql+psycopg2://planner:planner@db:5432/planner
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
       JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-string-of-32+chars}
-      CORS_ORIGINS: http://localhost:8080
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       CHROMA_DIR: /srv/chroma_store
       DATA_DIR: /srv/data
       LLM_PROVIDER: ${LLM_PROVIDER:-transformers}   # set to "none" to run on rules only

@@ -257,3 +257,83 @@ def test_frontend_pure_api_no_legacy_mocks():
     js = (Path(__file__).resolve().parents[2] / "frontend" / "api-mode.js").read_text(encoding="utf-8")
     assert "function plan()" not in html and "const POL=" not in html
     assert "/planner/simulate" in js and "What-If Simulator" in js
+
+
+def test_alembic_migration_creates_all_tables(tmp_path):
+    import sqlite3
+    from alembic import command
+    from alembic.config import Config
+    from pathlib import Path
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    db_file = tmp_path / "migrated.db"
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_file}")
+
+    old_url = C.DATABASE_URL
+    C.DATABASE_URL = f"sqlite:///{db_file}"
+    try:
+        command.upgrade(cfg, "head")
+    finally:
+        C.DATABASE_URL = old_url
+
+    with sqlite3.connect(db_file) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    expected = {
+        "alembic_version", "users", "branches", "suppliers", "products", "sales",
+        "inventory", "events", "proposals", "transfers", "agent_runs", "chat_messages", "audit_log",
+    }
+    assert expected <= tables
+
+
+def test_security_hardening_headers_rate_limit_and_prod_check(client, monkeypatch):
+    from app import security
+    from pathlib import Path
+
+    # Health check verifies DB & security headers
+    h = client.get("/health")
+    assert h.status_code == 200
+    assert h.json()["db"] == "connected" and h.json()["version"] == "0.7"
+    assert h.headers.get("X-Content-Type-Options") == "nosniff"
+    assert h.headers.get("X-Frame-Options") == "DENY"
+    assert h.headers.get("X-Request-ID")
+
+    # Production config rejects weak JWT_SECRET or wildcard CORS
+    monkeypatch.setattr(C, "ENVIRONMENT", "production")
+    monkeypatch.setattr(C, "JWT_SECRET", "dev-only-change-me-at-least-32-bytes-key")
+    with pytest.raises(RuntimeError):
+        security.validate_production_config()
+    monkeypatch.setattr(C, "JWT_SECRET", "a-real-unique-production-jwt-secret-key-987654321")
+    monkeypatch.setattr(C, "CORS_ORIGINS", ["*"])
+    with pytest.raises(RuntimeError):
+        security.validate_production_config()
+    monkeypatch.setattr(C, "CORS_ORIGINS", ["https://stocksense.example.com"])
+    security.validate_production_config()
+
+    # Login rate limiter returns 429 after exceeding LOGIN_MAX_ATTEMPTS
+    monkeypatch.setattr(C, "LOGIN_MAX_ATTEMPTS", 2)
+    security.clear_login_rate_limit()
+    try:
+        assert client.post("/auth/login", json={"username": "ravi", "password": "wrong"}).status_code == 401
+        assert client.post("/auth/login", json={"username": "ravi", "password": "wrong"}).status_code == 401
+        assert client.post("/auth/login", json={"username": "ravi", "password": "wrong"}).status_code == 429
+    finally:
+        security.clear_login_rate_limit()
+
+    # Upload size limit returns 413
+    mgr = login(client, "karthika")
+    monkeypatch.setattr(C, "MAX_UPLOAD_BYTES", 20)
+    big = b"date,branch,product,units\n2026-12-05,Delhi,Headphones,95\n"
+    assert client.post(
+        "/dataset/upload/sales?persist_csv=false",
+        files={"file": ("big.csv", big, "text/csv")},
+        headers=mgr,
+    ).status_code == 413
+
+    # nginx proxies all Phase 2-6 endpoints and frontend contains no hardcoded password
+    nginx_conf = (Path(__file__).resolve().parents[2] / "frontend" / "nginx.conf").read_text(encoding="utf-8")
+    for prefix in ("dataset", "rag", "evals", "policies", "models", "planner"):
+        assert prefix in nginx_conf
+    js = (Path(__file__).resolve().parents[2] / "frontend" / "api-mode.js").read_text(encoding="utf-8")
+    assert "demo123" not in js and "loginPw" in js
