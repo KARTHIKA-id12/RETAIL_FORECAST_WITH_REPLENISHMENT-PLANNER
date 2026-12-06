@@ -223,3 +223,37 @@ def test_live_csv_policy_upload_and_retrain(client):
     assert rt.status_code == 200
     assert rt.json()["forecasting"]["series_evaluated"] == 24
     assert rt.json()["rag"]["backend"].startswith("chromadb+")
+
+
+def test_what_if_planner_simulator_and_rbac(client):
+    mgr, staff, fin = login(client, "karthika"), login(client, "ravi"), login(client, "meera")
+
+    # Manager simulates +50% uplift with tighter safety buffer and smaller MOQ
+    sim = client.post(
+        "/planner/simulate",
+        json={"uplift_pct": 50.0, "safety_pct": 0.20, "moq": 25, "transfer_cost": 45.0},
+        headers=mgr,
+    )
+    assert sim.status_code == 200
+    body = sim.json()
+    assert body["simulated"]["proposals_count"] >= body["baseline"]["proposals_count"]
+    assert "total_cost" in body["simulated"] and "cost_diff" in body["delta"]
+
+    # Finance can simulate read-only
+    assert client.post("/planner/simulate", json={"uplift_pct": 20.0}, headers=fin).status_code == 200
+
+    # Staff cannot simulate another branch and never receives cost fields
+    assert client.post("/planner/simulate", json={"uplift_pct": 20.0, "branch": "Chennai"}, headers=staff).status_code == 403
+    s_sim = client.post("/planner/simulate", json={"uplift_pct": 30.0}, headers=staff)
+    assert s_sim.status_code == 200
+    sb = s_sim.json()
+    assert "total_cost" not in sb["simulated"]
+    assert all("total_cost" not in p for p in sb["simulated"]["proposals"])
+
+
+def test_frontend_pure_api_no_legacy_mocks():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8")
+    js = (Path(__file__).resolve().parents[2] / "frontend" / "api-mode.js").read_text(encoding="utf-8")
+    assert "function plan()" not in html and "const POL=" not in html
+    assert "/planner/simulate" in js and "What-If Simulator" in js

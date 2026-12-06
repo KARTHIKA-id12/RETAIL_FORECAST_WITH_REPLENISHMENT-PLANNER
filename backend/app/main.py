@@ -17,7 +17,7 @@ from .guardrails import check_input
 from .rag import store
 from .security import (ALL_PERMS, PERMS, check_scope, current_user, in_scope, make_token, require, verify_password)
 from .seed import load_from_dataset, seed
-from .services import (execute_proposal, invalidate_pending, receive_transfer, rows_with_forecast)
+from .services import (cost_map, execute_proposal, invalidate_pending, receive_transfer, rows_with_forecast)
 
 
 @asynccontextmanager
@@ -25,9 +25,9 @@ async def lifespan(app):
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         seed(db)
+    store()                # build/verify ChromaDB vector index on startup before spawning LLM thread
     if C.LLM_PRELOAD:
         llm.warm_up()      # background thread: API stays responsive while model loads
-    store()                # build/verify ChromaDB vector index on startup
     yield
 
 
@@ -397,6 +397,90 @@ def list_agent_runs(limit: int = Query(10, le=50), user=Depends(require("dash"))
         }
         for r in rows
     ]
+
+
+class SimulateIn(BaseModel):
+    uplift_pct: float = Field(default=25.0, ge=-50.0, le=200.0)
+    branch: Optional[str] = None
+    product: Optional[str] = None
+    safety_pct: float = Field(default=C.SAFETY_PCT, ge=0.0, le=0.50)
+    moq: int = Field(default=C.MOQ, ge=1, le=500)
+    transfer_cost: float = Field(default=C.TRANSFER_COST_PER_UNIT, ge=0.0, le=1000.0)
+
+
+@app.post("/planner/simulate")
+def simulate_planner(body: SimulateIn, user=Depends(require("fc")), db=Depends(get_db)):
+    """Non-mutating multi-branch What-If replenishment simulation."""
+    if body.branch:
+        valid_branches = {b.name for b in db.query(Branch)} or set(C.BRANCHES)
+        if body.branch not in valid_branches:
+            raise HTTPException(404, "Unknown branch")
+        check_scope(db, user, body.branch)
+    if body.product:
+        valid_products = {p.name for p in db.query(Product)} or set(C.PRODUCTS)
+        if body.product not in valid_products:
+            raise HTTPException(404, "Unknown product")
+
+    target_branch = user.branch if user.role == "staff" else body.branch
+    base_rows = rows_with_forecast(db)
+    sim_rows = []
+    for r in base_rows:
+        apply_b = (target_branch is None) or (r["branch"] == target_branch)
+        apply_p = (body.product is None) or (r["product"] == body.product)
+        scale = (1.0 + body.uplift_pct / 100.0) if (apply_b and apply_p) else 1.0
+        sim_rows.append({**r, "forecast": max(0, int(round(r["forecast"] * scale)))})
+
+    costs_by_sku = cost_map(db)
+    base_all = planner.build_plan(base_rows, costs_by_sku)
+    sim_all = planner.build_plan(
+        sim_rows,
+        costs_by_sku,
+        safety_pct=body.safety_pct,
+        moq=body.moq,
+        transfer_cost=body.transfer_cost,
+    )
+
+    def _filter_props(props):
+        out = []
+        for p in props:
+            if not in_scope(user, p["from_branch"], p["to_branch"]):
+                continue
+            item = dict(p)
+            if "cost" not in PERMS[user.role]:
+                item.pop("unit_cost", None)
+                item.pop("total_cost", None)
+                item.pop("saved", None)
+                item["reason"] = (
+                    f"{p['to_branch']} would be short on {p['product']}."
+                    if p["to_branch"] == user.branch else
+                    f"{user.branch} would have spare {p['product']} to send to {p['to_branch']}."
+                )
+            out.append(item)
+        return out
+
+    base_vis = _filter_props(base_all)
+    sim_vis = _filter_props(sim_all)
+    show_cost = "cost" in PERMS[user.role]
+
+    def _stats(props):
+        d = {
+            "proposals_count": len(props),
+            "transfers_count": sum(1 for p in props if p["type"] == "transfer"),
+            "purchases_count": sum(1 for p in props if p["type"] == "purchase"),
+        }
+        if show_cost:
+            d["total_cost"] = round(sum(p["total_cost"] for p in props), 2)
+            d["total_saved"] = round(sum(p["saved"] for p in props), 2)
+        return d
+
+    b_stats, s_stats = _stats(base_vis), _stats(sim_vis)
+    delta = {"proposals_diff": s_stats["proposals_count"] - b_stats["proposals_count"]}
+    if show_cost:
+        delta["cost_diff"] = round(s_stats["total_cost"] - b_stats["total_cost"], 2)
+        delta["saved_diff"] = round(s_stats["total_saved"] - b_stats["total_saved"], 2)
+
+    audit(db, user, "what-if simulated", f"uplift={body.uplift_pct:+.0f}% safety={body.safety_pct*100:.0f}% moq={body.moq}")
+    return {"baseline": b_stats, "simulated": {**s_stats, "proposals": sim_vis}, "delta": delta}
 
 
 class Decision(BaseModel):

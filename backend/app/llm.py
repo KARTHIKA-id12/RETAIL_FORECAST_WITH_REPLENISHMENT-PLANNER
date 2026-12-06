@@ -8,6 +8,7 @@ Safety nets:
 """
 import logging
 import os
+from pathlib import Path
 import re
 import threading
 
@@ -45,6 +46,9 @@ def _load():
         from transformers import pipeline
         log.info("Loading %s ...", C.LLM_MODEL)
         offline = os.getenv("HF_HUB_OFFLINE") == "1"
+        if offline and not Path(C.LLM_MODEL).exists():
+            from huggingface_hub import snapshot_download
+            snapshot_download(C.LLM_MODEL, local_files_only=True)
         try:
             pipe = pipeline("text-generation", model=C.LLM_MODEL, dtype="auto", model_kwargs={"local_files_only": True})
         except Exception:

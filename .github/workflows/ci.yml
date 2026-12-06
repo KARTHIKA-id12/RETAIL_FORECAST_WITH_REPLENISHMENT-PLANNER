@@ -3,6 +3,7 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults: { run: { working-directory: backend } }
     steps:
       - uses: actions/checkout@v4
@@ -11,8 +12,12 @@ jobs:
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements.txt -r requirements-llm.txt -r requirements-dev.txt
       - run: pytest -q
+        env:
+          LLM_PROVIDER: none
+          LLM_PRELOAD: "0"
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     needs: test
     steps:
       - uses: actions/checkout@v4
