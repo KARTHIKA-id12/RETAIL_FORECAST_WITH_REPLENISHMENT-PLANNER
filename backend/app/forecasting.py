@@ -10,22 +10,40 @@ Selects the lowest-WAPE model per SKU-branch, refits on full history, and return
 7-day forecasts with 90% prediction intervals, model comparison metrics, and drivers.
 """
 import datetime as dt
+import logging
 import math
+import threading
 import warnings
 
 import numpy as np
 import pandas as pd
 from sqlalchemy import func
 
-from .db import Event, Sale
+from .db import Event, Inventory, Sale
+
+log = logging.getLogger("forecasting")
 
 _cache: dict = {}
+_cache_lock = threading.Lock()
+_key_locks: dict[tuple[str, str], threading.Lock] = {}
+_warm_lock = threading.Lock()
+_warm_running = False
 HORIZON = 7
 VAL_DAYS = 14
 
 
 def clear_cache():
-    _cache.clear()
+    with _cache_lock:
+        _cache.clear()
+
+
+def _lock_for(key: tuple[str, str]) -> threading.Lock:
+    with _cache_lock:
+        lock = _key_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _key_locks[key] = lock
+        return lock
 
 
 def _series(db, branch: str, product: str, start: dt.date, end: dt.date) -> pd.Series:
@@ -88,19 +106,23 @@ def _build_features(buf: list[float], idx: int, start_date: dt.date) -> list[flo
     ]
 
 
-def _fit_ml_regressor(train: np.ndarray, start_date: dt.date, steps: int, kind: str) -> np.ndarray | None:
+def _build_xy(train: np.ndarray, start_date: dt.date):
+    vals = list(map(float, train))
+    X, y = [], []
+    for i in range(14, len(vals)):
+        X.append(_build_features(vals[:i], i, start_date))
+        y.append(vals[i])
+    return vals, np.asarray(X, dtype=float), np.asarray(y, dtype=float)
+
+
+def _fit_ml_regressor(train: np.ndarray, start_date: dt.date, steps: int, kind: str, prebuilt=None) -> np.ndarray | None:
     if len(train) < 35 or float(np.sum(train)) <= 0:
         return None
     try:
         from sklearn.ensemble import GradientBoostingRegressor
         from sklearn.linear_model import Ridge
 
-        X, y = [], []
-        vals = list(map(float, train))
-        for i in range(14, len(vals)):
-            X.append(_build_features(vals[:i], i, start_date))
-            y.append(vals[i])
-        X_arr, y_arr = np.asarray(X, dtype=float), np.asarray(y, dtype=float)
+        vals, X_arr, y_arr = prebuilt if prebuilt is not None else _build_xy(train, start_date)
         if kind == "gbr-ml":
             model = GradientBoostingRegressor(n_estimators=45, max_depth=3, learning_rate=0.08, random_state=42)
         else:
@@ -146,11 +168,12 @@ def _select_and_forecast(values: np.ndarray, start_date: dt.date, horizon: int =
     train_val = values[:-VAL_DAYS]
     val_actual = values[-VAL_DAYS:]
     val_start = start_date
+    prebuilt_val = _build_xy(train_val, val_start) if len(train_val) >= 35 and float(np.sum(train_val)) > 0 else None
 
     candidates_preds = {
         "holt-winters": _fit_holt_winters(train_val, VAL_DAYS),
-        "gbr-ml": _fit_ml_regressor(train_val, val_start, VAL_DAYS, "gbr-ml"),
-        "ridge-ml": _fit_ml_regressor(train_val, val_start, VAL_DAYS, "ridge-ml"),
+        "gbr-ml": _fit_ml_regressor(train_val, val_start, VAL_DAYS, "gbr-ml", prebuilt=prebuilt_val),
+        "ridge-ml": _fit_ml_regressor(train_val, val_start, VAL_DAYS, "ridge-ml", prebuilt=prebuilt_val),
         "seasonal-naive": _fit_seasonal_naive(train_val, VAL_DAYS),
     }
 
@@ -183,14 +206,20 @@ def _select_and_forecast(values: np.ndarray, start_date: dt.date, horizon: int =
 
 def base_forecast(db, branch: str, product: str) -> dict:
     key = (branch, product)
-    if key not in _cache:
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+    with _lock_for(key):
+        cached = _cache.get(key)
+        if cached is not None:
+            return cached
         max_date = db.query(func.max(Sale.date)).filter(Sale.branch == branch, Sale.product == product).scalar()
         anchor = max_date or dt.date.today()
         start = anchor - dt.timedelta(days=364)
         hist = _series(db, branch, product, start, anchor)
         res = _select_and_forecast(hist.values, start, HORIZON)
-        ly = _series(db, branch, product, anchor + dt.timedelta(days=1 - 364), anchor + dt.timedelta(days=7 - 364))
-        _cache[key] = {
+        ly = hist.iloc[1:8]  # anchor + 1 - 364 through anchor + 7 - 364 inclusive
+        entry = {
             "history": hist.values[-14:],
             "history_days": int((hist > 0).sum()),
             "fc": res["fc"],
@@ -199,7 +228,37 @@ def base_forecast(db, branch: str, product: str) -> dict:
             "metrics": res["metrics"],
             "candidates": res["candidates"],
         }
-    return _cache[key]
+        with _cache_lock:
+            _cache[key] = entry
+        return entry
+
+
+def warm_up(session_factory):
+    """Pre-compute base forecasts in a background daemon thread so first /snapshot is instant."""
+    global _warm_running
+    with _warm_lock:
+        if _warm_running:
+            return
+        _warm_running = True
+
+    def _run():
+        global _warm_running
+        try:
+            db = session_factory()
+            try:
+                pairs = db.query(Inventory.branch, Inventory.product).order_by(Inventory.product, Inventory.branch).all()
+                for branch, product in pairs:
+                    base_forecast(db, branch, product)
+                log.info("Forecast cache prewarmed: %d SKU-branch series", len(pairs))
+            finally:
+                db.close()
+        except Exception as e:
+            log.warning("Forecast cache warmup skipped: %s", e)
+        finally:
+            with _warm_lock:
+                _warm_running = False
+
+    threading.Thread(target=_run, daemon=True, name="forecast-warmup").start()
 
 
 def event_uplift(db, branch: str, product: str) -> float:

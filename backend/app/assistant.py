@@ -202,6 +202,16 @@ def _extract_entities(msg: str, history: list[dict], user) -> tuple[str, str, fl
     return branch or "Delhi", product or "Headphones", pct
 
 
+def _has_explicit_intent(msg: str) -> bool:
+    m = msg.lower()
+    return bool(re.search(
+        r"cost|price|saving|spend|budget|expense|rs|₹|what[- ]?if|simulat|uplift|spike|if demand rises|"
+        r"proposal|recommend|pending|approv|plan|policy|safety|supplier|lead time|moq|minimum|transfer|"
+        r"purchase|buy|approval|why|rule|sla|short|low|stock|surplus|excess|inventory|cover|forecast|demand|event|model|wape|mae|accuracy|trend",
+        m,
+    ))
+
+
 def _deterministic_queue(msg: str, branch: str, product: str, uplift_pct: float | None) -> list[dict]:
     m = msg.lower()
     calls: list[dict] = []
@@ -337,9 +347,9 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
         if hop >= MAX_REACT_HOPS:
             return {"done_reasoning": True, "next_call": None}
 
-        # Try native LLM ReAct tool-calling decision when LLM is loaded and ready
+        # Use native LLM ReAct tool-calling for open-ended queries (explicit multi-intent queries resolve in <1ms)
         llm_decision = None
-        if llm.enabled() and llm.status()["ready"] and hop < MAX_REACT_HOPS:
+        if llm.enabled() and llm.status()["ready"] and hop < MAX_REACT_HOPS and not _has_explicit_intent(s["msg"]):
             obs_txt = "; ".join(f"{r['action']}: {r['observation'][:120]}" for r in trace) or "none"
             allowed_names = ", ".join(lc_tools.keys())
             sys_p = (
@@ -347,7 +357,7 @@ def _run_assistant_graph(db, user, msg: str, session_id: str) -> dict:
                 'Reply ONLY JSON: {"thought":"short","action":"tool_or_final","args":{}}'
             )
             usr_p = f"Q: {s['msg']}\nDefaults: branch={s['branch']}, product={s['product']}\nObs: {obs_txt}"
-            raw = llm.plan_tools(sys_p, usr_p, max_tokens=55)
+            raw = llm.plan_tools(sys_p, usr_p, max_tokens=45)
             parsed = _parse_llm_react_json(raw)
             if parsed:
                 act = str(parsed.get("action", "")).strip()

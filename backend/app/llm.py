@@ -128,8 +128,14 @@ def explain(question: str, facts: str):
     return text
 
 
-def synthesize(question: str, facts: str, system_prompt: str = SYSTEM, max_tokens: int | None = None) -> tuple[str | None, bool]:
-    """Generate a grounded response with a single strict retry if numeric grounding fails.
+def synthesize(
+    question: str,
+    facts: str,
+    system_prompt: str = SYSTEM,
+    max_tokens: int | None = None,
+    retry_on_ungrounded: bool = False,
+) -> tuple[str | None, bool]:
+    """Generate a grounded response, optionally retrying once if numeric grounding fails.
 
     Returns (text_or_None, grounded_ok).
     """
@@ -142,10 +148,11 @@ def synthesize(question: str, facts: str, system_prompt: str = SYSTEM, max_token
         text = _generate(question, facts, system_prompt=system_prompt, max_tokens=max_tokens)
         if text and numbers_grounded(text, facts):
             return text, True
-        strict_sys = system_prompt + " CRITICAL: Copy every number verbatim from Facts. Do NOT introduce any new digits."
-        text = _generate(question, facts, system_prompt=strict_sys, max_tokens=max_tokens)
-        if text and numbers_grounded(text, facts):
-            return text, True
+        if retry_on_ungrounded:
+            strict_sys = system_prompt + " CRITICAL: Copy every number verbatim from Facts. Do NOT introduce any new digits."
+            text = _generate(question, facts, system_prompt=strict_sys, max_tokens=max_tokens)
+            if text and numbers_grounded(text, facts):
+                return text, True
     except Exception as e:
         log.warning("LLM synthesize failed: %s", e)
     return None, False

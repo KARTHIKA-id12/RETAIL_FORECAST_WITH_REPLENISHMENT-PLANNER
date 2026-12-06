@@ -17,7 +17,7 @@ from sqlalchemy import text
 from . import agent, assistant, config as C, dataset, evals, llm, planner, rag
 from .db import (AgentRun, Audit, Base, Branch, Event, Inventory, Product, Proposal,
                  Sale, SessionLocal, Supplier, Transfer, User, audit, engine, get_db)
-from .forecasting import clear_cache, get_forecast
+from .forecasting import clear_cache, get_forecast, warm_up as warm_forecasts
 from .guardrails import check_input
 from .logging_cfg import configure_logging
 from .rag import store
@@ -37,8 +37,9 @@ async def lifespan(app):
     Base.metadata.create_all(engine)
     with SessionLocal() as db:
         seed(db)
-    store()                # build/verify ChromaDB vector index on startup before spawning LLM thread
+    store()                # build/verify ChromaDB vector index on startup before spawning background threads
     if C.LLM_PRELOAD:
+        warm_forecasts(SessionLocal)  # prewarm ML forecast cache so first /snapshot & login are instant
         llm.warm_up()      # background thread: API stays responsive while model loads
     yield
 
@@ -58,6 +59,8 @@ async def security_and_logging_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.path.startswith("/ui"):
+        response.headers["Cache-Control"] = "no-store"
     log.info(
         f"{request.method} {request.url.path} -> {response.status_code}",
         extra={

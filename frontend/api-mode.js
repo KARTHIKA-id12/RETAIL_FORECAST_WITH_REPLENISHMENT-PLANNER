@@ -91,8 +91,79 @@
     simParams: { uplift_pct: 25, branch: '', product: '', safety_pct: 10, moq: 50, transfer_cost: 45 },
     simResult: null,
     simLoading: false,
+    chatThinking: false,
+    showGuide: false,
+    signingIn: false,
     loading: false,
   };
+  function guideFor(k) {
+    if (!S.role || !VP[k] || !can(VP[k])) return null;
+    const r = S.role;
+    const b = SC() || 'your branch';
+    const table = {
+      dash: {
+        mgr: { title: 'Dashboard', what: 'Chain-wide stock, 7-day ML forecast coverage, and shortage alerts across all branches.', how: 'Inspect branch coverage bars and shortage alerts, then jump to Recommendations or Forecast.' },
+        staff: { title: 'Dashboard', what: `Live on-hand stock, inbound deliveries, and 7-day demand coverage for ${b}.`, how: 'Check shortage alerts for your branch, then open Stock entry or Branch plans.' },
+        fin: { title: 'Dashboard', what: 'Read-only stock and 7-day demand overview across all branches.', how: 'Review network stock coverage and shortage counts, then open Cost audit or Forecast.' },
+      },
+      fc: {
+        mgr: { title: 'Forecast', what: '14-day backtest model comparison (Holt-Winters, GBR, Ridge) with 90% CI and event uplifts.', how: 'Pick any product and branch to inspect metrics, or add a local event uplift.' },
+        staff: { title: 'Forecast', what: `14-day ML demand forecast and 90% confidence band for ${b}.`, how: 'Pick a product to view forecast drivers, or log a local branch event & uplift %.' },
+        fin: { title: 'Forecast', what: 'Read-only 14-day ML backtest accuracy and 7-day demand outlook by SKU and branch.', how: 'Pick a product and branch to inspect model metrics and active demand uplifts.' },
+      },
+      sim: {
+        mgr: { title: 'What-If Simulator', what: 'Non-mutating stress-test for demand spikes, safety buffers, MOQ, and transfer costs.', how: 'Adjust parameters and click Run Simulation to compare baseline vs simulated orders and spend.' },
+        staff: { title: 'What-If Simulator', what: `Non-mutating unit stress-test for demand spikes and safety buffers on ${b}.`, how: 'Choose your branch & parameters and click Run Simulation to preview unit coverage impact.' },
+        fin: { title: 'What-If Simulator', what: 'Non-mutating financial stress-test for demand spikes, safety buffers, MOQ, and transfer rates.', how: 'Adjust parameters and click Run Simulation to compare baseline vs simulated spend.' },
+      },
+      stock: {
+        mgr: { title: 'Stock entry', what: 'Log physical cycle counts or stock write-offs for any branch.', how: 'Select product and branch, enter counted units and reason, then click Save count.' },
+        staff: { title: 'Stock entry', what: `Log physical cycle counts or write-offs for ${b}.`, how: 'Choose product, enter counted units and reason, then click Save count to update on-hand stock.' },
+      },
+      rec: {
+        mgr: { title: 'Recommendations', what: '8-node LangGraph planner proposing transfers first and MOQ purchases with RAG citations.', how: 'Click Run the agent, review Why & savings, then click Approve or Reject.' },
+        staff: { title: 'Branch plans', what: `Approved and pending stock movements involving ${b}.`, how: 'Review inbound/outbound quantities for your branch and receive arrivals on Transfers and orders.' },
+        fin: { title: 'Recommendations', what: 'Read-only ledger of AI-proposed transfers, MOQ purchases, and projected savings.', how: 'Audit proposal rationale, unit costs, and approval statuses.' },
+      },
+      tr: {
+        mgr: { title: 'Transfers and orders', what: 'Tracks approved transfers and vendor POs moving from In transit to Received.', how: 'When stock arrives at the destination branch, click Mark received to update inventory.' },
+        staff: { title: 'Transfers and orders', what: `Tracks in-transit and received stock movements for ${b}.`, how: `When a delivery physically arrives at ${b}, click Mark received to credit on-hand stock.` },
+        fin: { title: 'Transfers and orders', what: 'Read-only movement ledger of approved transfers and vendor purchase orders.', how: 'Track In transit vs Received status, costs, and transfer savings across branches.' },
+      },
+      cost: {
+        mgr: { title: 'Cost audit', what: 'Tracks executed spend, savings from transfers vs purchases, and SKU unit economics.', how: 'Review spend, savings, and per-SKU cost breakdown across executed movements.' },
+        fin: { title: 'Cost audit', what: 'Read-only ledger of executed procurement spend, transfer savings, and SKU margins.', how: 'Audit cumulative spend, net savings, and per-SKU transaction costs.' },
+      },
+      evals: {
+        mgr: { title: 'Evaluations', what: 'Live benchmark for ChromaDB RAG (Hit@3, MRR), 24-series forecast WAPE, and guardrails.', how: 'Click Re-run benchmark to score retrieval accuracy, ML leaderboard wins, and safety checks.' },
+        fin: { title: 'Evaluations', what: 'Read-only benchmark for RAG retrieval quality, ML forecast accuracy, and guardrails.', how: 'Click Re-run benchmark to inspect current model WAPE and safety scorecard.' },
+      },
+      dataops: {
+        mgr: { title: 'Data & Policies', what: 'MLOps/LLMOps console to upload sales/inventory CSVs, manage SOPs, and retrain models.', how: 'Upload a CSV or draft a .md SOP policy to re-index RAG, or click Retrain Models.' },
+      },
+      ai: {
+        mgr: { title: 'AI assistant', what: 'LangGraph ReAct assistant with full inventory, simulation, cost, and policy RAG tools.', how: 'Click a prompt chip or ask a question, then expand ReAct Reasoning Trace to inspect tool calls.' },
+        staff: { title: 'AI assistant', what: `Branch-scoped AI assistant for ${b} inventory, demand forecasts, and SOP rules.`, how: `Ask about ${b} stock, forecasts, or policies (other branches and cost data are restricted).` },
+        fin: { title: 'AI assistant', what: 'Read-only AI assistant for procurement costs, savings, forecasts, and SOP policies.', how: 'Ask about spend, savings, forecasts, or SOP rules (inventory writes are disabled).' },
+      },
+      acl: {
+        mgr: { title: 'Roles and access', what: 'Permission matrix and live server-side 403 RBAC verification for your role.', how: 'Inspect allowed vs restricted actions and click a probe button to test backend enforcement.' },
+        staff: { title: 'Roles and access', what: 'Permission matrix and live server-side 403 boundary tester for your branch role.', how: 'Review your active permissions and click a probe button to verify blocked actions return 403.' },
+        fin: { title: 'Roles and access', what: 'Permission matrix and live server-side 403 read-only boundary tester for Finance.', how: 'Review your active permissions and click a probe button to verify write actions return 403.' },
+      },
+      how: {
+        mgr: { title: 'How it works', what: '8-node LangGraph workflow architecture, CSV dataset summary, and ChromaDB policy search.', how: 'Review pipeline stages or query policy documents in Live ChromaDB Vector RAG Probe.' },
+        staff: { title: 'How it works', what: 'Forecasting workflow overview and read-only SOP policy search.', how: 'Enter a policy question in Live ChromaDB Vector RAG Probe and click Search RAG.' },
+        fin: { title: 'How it works', what: 'Forecasting and replenishment workflow overview, dataset summary, and policy RAG search.', how: 'Enter a policy question in Live ChromaDB Vector RAG Probe and click Search RAG.' },
+      },
+      aud: {
+        mgr: { title: 'Audit log', what: 'Immutable server log of logins, counts, agent runs, approvals, and blocked 403 attempts.', how: 'Review chronological actions and red Blocked tags across roles.' },
+        fin: { title: 'Audit log', what: 'Immutable server trail of logins, counts, approvals, and blocked 403 attempts.', how: 'Audit chronological events and red Blocked tags for compliance review.' },
+      },
+    };
+    const byKey = table[k];
+    return (byKey && byKey[r]) || null;
+  }
   const FCC = {};
 
   const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -124,6 +195,7 @@
       });
     } catch (e) {
       toast('Cannot reach the backend at ' + API);
+      if (e && typeof e === 'object') e._toasted = true;
       throw e;
     }
     if (!r.ok) {
@@ -135,6 +207,7 @@
           ? e.detail
           : 'Request failed'
       );
+      if (e && typeof e === 'object') e._toasted = true;
       if (r.status === 403 && TOKEN) sync();
       throw e;
     }
@@ -275,7 +348,24 @@
   window.spP = v => { S.sp.p = v; render(); };
   window.spB = v => { if (!inScope(v)) return deny('log stock for ' + v); S.sp.b = v; render(); };
 
+  function setSigningIn(activeRole, on) {
+    S.signingIn = !!on;
+    document.querySelectorAll('.login-btn').forEach(btn => {
+      btn.disabled = !!on;
+      const br = btn.getAttribute('data-role');
+      btn.textContent = on && br === activeRole
+        ? 'Signing in…'
+        : 'Sign in as ' + (USERS[br] ? USERS[br].n : br);
+    });
+    const st = document.getElementById('loginStatus');
+    if (st) {
+      st.style.display = on ? 'block' : 'none';
+      st.textContent = on ? 'Authenticating and loading inventory forecasts…' : '';
+    }
+  }
+
   window.signin = async function (r) {
+    if (S.signingIn) return;
     const pwEl = document.getElementById('loginPw');
     const password = pwEl ? pwEl.value : '';
     if (!password) {
@@ -283,11 +373,14 @@
       if (pwEl) pwEl.focus();
       return;
     }
+    setSigningIn(r, true);
     try {
       const res = await api('/auth/login', { method: 'POST', body: { username: ROLEMAP[r], password } });
       TOKEN = res.access_token;
       S.role = RESTRICT[res.role_name];
+      if (!S.role) throw new Error('Unsupported role: ' + res.role_name);
       S.view = 'dash';
+      S.showGuide = false;
       S.chat = [];
       S.evalsReport = null;
       S.policiesList = null;
@@ -316,12 +409,18 @@
           render();
         }
       } catch (e) {}
-    } catch (e) {}
+    } catch (e) {
+      if (e && !e._toasted) toast((e.message || e.detail) || 'Sign in failed');
+    } finally {
+      S.signingIn = false;
+      if (!S.role) setSigningIn(r, false);
+    }
   };
 
   window.signout = function () {
     TOKEN = null;
     S.role = null;
+    S.showGuide = false;
     S.aiStatus = null;
     S.datasetInfo = null;
     S.evalsReport = null;
@@ -398,9 +497,13 @@
   };
 
   window.ask = async function (q) {
-    q = q || document.getElementById('q').value;
+    if (S.chatThinking) return toast('Assistant is still finishing the previous answer...');
+    const inp = document.getElementById('q');
+    q = q || (inp ? inp.value : '');
     if (!q.trim()) return;
+    if (inp) inp.value = '';
     S.chat.push({ u: 1, x: q });
+    S.chatThinking = true;
     render();
     try {
       const r = await api('/assistant/chat', { method: 'POST', body: { message: q, session_id: 'default' } });
@@ -408,8 +511,14 @@
       if (r.engine) badges.unshift('graph: ' + r.engine);
       S.chat.push({ x: r.answer, t: badges, trace: r.react_trace || [] });
     } catch (e) {
-      S.chat.push({ x: 'The assistant could not answer that.', t: [], trace: [] });
+      S.chat.push({ x: 'The assistant could not answer that. Check server logs or try again.', t: ['error'], trace: [] });
     }
+    S.chatThinking = false;
+    render();
+  };
+
+  window.toggleGuide = function () {
+    S.showGuide = !S.showGuide;
     render();
   };
 
@@ -551,7 +660,8 @@
   function loginView() {
     return `<div style="max-width:980px;margin:6vh auto"><h1 style="font-size:30px">StockSense</h1><p style="color:var(--mute)">Choose a role to sign in. Each role authenticates via JWT and sees server-enforced pages, data, and actions.</p>` +
       `<div class="card" style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><label for="loginPw" style="font-weight:500">Account Password</label><input id="loginPw" type="password" autocomplete="current-password" placeholder="Enter your account password" style="flex:1;min-width:220px"><small style="color:var(--mute)">Verified server-side via PBKDF2 + JWT.</small></div>` +
-      `<div class="grid g3" style="margin-top:16px">${['mgr', 'staff', 'fin'].map(r => `<div class="card"><h3>${ROLE[r]}</h3><p style="margin:0 0 8px"><b>${USERS[r].n}</b> · ${USERS[r].scope}</p><p style="color:var(--mute)">${BLURB[r]}</p>${PM.map(p => `<div style="${p[RI[r]] ? '' : 'color:var(--mute);text-decoration:line-through'}">${p[RI[r]] ? '✓' : '✗'} ${p[0]}</div>`).join('')}<button class="btn pri" style="margin-top:12px;width:100%" onclick="signin('${r}')">Sign in as ${USERS[r].n}</button></div>`).join('')}</div></div>`;
+      `<div id="loginStatus" style="display:none;margin-top:10px;color:var(--teal);font-weight:500"></div>` +
+      `<div class="grid g3" style="margin-top:16px">${['mgr', 'staff', 'fin'].map(r => `<div class="card"><h3>${ROLE[r]}</h3><p style="margin:0 0 8px"><b>${USERS[r].n}</b> · ${USERS[r].scope}</p><p style="color:var(--mute)">${BLURB[r]}</p>${PM.map(p => `<div style="${p[RI[r]] ? '' : 'color:var(--mute);text-decoration:line-through'}">${p[RI[r]] ? '✓' : '✗'} ${p[0]}</div>`).join('')}<button class="btn pri login-btn" data-role="${r}" style="margin-top:12px;width:100%" onclick="signin('${r}')">Sign in as ${USERS[r].n}</button></div>`).join('')}</div></div>`;
   }
 
   function dashView() {
@@ -735,8 +845,8 @@
       'Check Delhi Headphones stock, forecast, and transfer policy',
       'What if Delhi Headphones demand rises 30%?',
       'Why transfer instead of purchase?',
-      'What did we spend and save?',
     ];
+    if (can('cost')) chips.push('What did we spend and save?');
     const msgs = S.chat.map(m => {
       const badges = m.t ? `<div style="margin-top:6px">${m.t.map(t => `<span class="tag t-blue">${esc(t)}</span> `).join('')}</div>` : '';
       const trace = (m.trace && m.trace.length)
@@ -746,10 +856,13 @@
         : '';
       return `<div class="m ${m.u ? 'u' : ''}">${esc(m.x)}${badges}${trace}</div>`;
     }).join('');
+    const thinkingHtml = S.chatThinking
+      ? `<div class="m" style="border-left:3px solid var(--amber)"><i>Thinking... running LangGraph ReAct tools &amp; local Qwen LLM (may take 5–20s on CPU)...</i></div>`
+      : '';
     return `<div class="top"><div><h1>AI inventory assistant</h1><p>LangGraph ReAct agent with RBAC-filtered tools, ChromaDB RAG, and conversation memory</p></div></div>` +
-      `<div class="card"><div class="chat" id="chat"><div class="m">Hello. I can explain demand signals, simulate scenarios, and retrieve policy rules. What would you like to know?</div>${msgs}</div>` +
-      `<div class="chips">${chips.map(q => `<button class="btn" onclick="ask('${q}')">${q}</button>`).join('')}</div>` +
-      `<div style="display:flex;gap:8px;margin-top:10px"><input id="q" style="flex:1" placeholder="Ask about stock, demand, what-if scenarios, or policy" onkeydown="if(event.key=='Enter')ask()"><button class="btn pri" onclick="ask()">Send</button></div></div>`;
+      `<div class="card"><div class="chat" id="chat"><div class="m">Hello. I can explain demand signals, simulate scenarios, and retrieve policy rules. What would you like to know?</div>${msgs}${thinkingHtml}</div>` +
+      `<div class="chips">${chips.map(q => `<button class="btn" ${S.chatThinking ? 'disabled' : ''} onclick="ask('${q}')">${q}</button>`).join('')}</div>` +
+      `<div style="display:flex;gap:8px;margin-top:10px"><input id="q" style="flex:1" ${S.chatThinking ? 'disabled' : ''} placeholder="Ask about stock, demand, what-if scenarios, or policy" onkeydown="if(event.key=='Enter')ask()"><button class="btn pri" ${S.chatThinking ? 'disabled' : ''} onclick="ask()">${S.chatThinking ? 'Thinking...' : 'Send'}</button></div></div>`;
   }
 
   function aclView() {
@@ -804,20 +917,26 @@
     document.querySelector('.role').innerHTML = `<b style="color:#fff">${esc(U.n)}</b><br>${ROLE[S.role]}<br><span class="tag t-amber" style="margin:6px 0;display:inline-block">${esc(U.scope)}</span><button class="btn" style="width:100%" onclick="signout()">Switch role</button>`;
 
     const nPerm = PM.filter(r => r[RI[S.role]]).length;
-    const banner = `<div class="card" style="padding:8px 14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="tag t-teal">${ROLE[S.role]}</span><span class="tag t-amber">${esc(U.scope)}</span><span class="tag t-blue">${nPerm} of ${PM.length} permissions</span><span style="color:var(--mute)">${BLURB[S.role]}</span></div>`;
-    let telemetry = '';
-    if (S.aiStatus) {
-      const ai = S.aiStatus;
-      const llmLabel = ai.llm.provider === 'none'
-        ? 'Rules-only'
-        : `${(ai.llm.model || '').split('/').pop()} (${ai.llm.ready ? 'Ready' : ai.llm.loading ? 'Loading...' : 'Fallback'})`;
-      const dsRows = ai.dataset && ai.dataset.total_sales_rows ? `${ai.dataset.total_sales_rows.toLocaleString('en-IN')} sales rows` : 'Dataset ready';
-      telemetry = `<div class="card" style="padding:8px 14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:12px">` +
-        `<span class="tag t-blue">Orchestration: ${esc(ai.orchestration.engine)}</span>` +
-        `<span class="tag t-teal">RAG: ${esc(ai.rag.backend)} (${ai.rag.chunks} chunks)</span>` +
-        `<span class="tag t-amber">LLM: ${esc(llmLabel)}</span>` +
-        `<span class="tag t-blue">Data: ${dsRows}</span></div>`;
-    }
+    const curGuide = can(VP[S.view]) ? guideFor(S.view) : null;
+    const allowedGuides = S.showGuide
+      ? NAVV.filter(v => can(v[2])).map(([k]) => {
+          const g = guideFor(k);
+          return g ? `<div style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)">` +
+            `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px"><b>${esc(g.title)}</b><button class="btn" style="padding:2px 8px;font-size:11px" onclick="go('${k}')">Open</button></div>` +
+            `<div style="font-size:12px;color:var(--ink)">${esc(g.what)}</div>` +
+            `<div style="font-size:11px;color:var(--mute);margin-top:3px"><b>How:</b> ${esc(g.how)}</div></div>` : '';
+        }).join('')
+      : '';
+    const guidePanel = S.showGuide
+      ? `<div style="border-top:1px solid var(--line);margin-top:10px;padding-top:10px">` +
+        (curGuide ? `<div style="font-size:13px;margin-bottom:10px"><span class="tag t-teal" style="margin-right:6px">Current · ${esc(curGuide.title)}</span><b>What:</b> ${esc(curGuide.what)} &nbsp;·&nbsp; <b>How to operate:</b> ${esc(curGuide.how)}</div>` : '') +
+        `<div class="grid g3">${allowedGuides}</div></div>`
+      : '';
+    const banner = `<div class="card" style="padding:10px 14px;margin-bottom:14px">` +
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between">` +
+      `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="tag t-teal">${ROLE[S.role]}</span><span class="tag t-amber">${esc(U.scope)}</span><span class="tag t-blue">${nPerm} of ${PM.length} permissions</span><span style="color:var(--mute)">${BLURB[S.role]}</span></div>` +
+      `<button class="btn pri" style="padding:4px 12px;font-size:12px" onclick="toggleGuide()">${S.showGuide ? 'Hide Guide ▲' : '? Feature Guide ▾'}</button>` +
+      `</div>${guidePanel}</div>`;
 
     let body = '';
     if (!can(VP[S.view])) {
@@ -839,7 +958,7 @@
         aud: audView,
       })[S.view]();
     }
-    m.innerHTML = banner + telemetry + body;
+    m.innerHTML = banner + body;
     if (S.view === 'ai') {
       const c = document.getElementById('chat');
       if (c) c.scrollTop = 1e5;

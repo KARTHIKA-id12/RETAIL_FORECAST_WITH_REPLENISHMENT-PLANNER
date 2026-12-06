@@ -337,3 +337,124 @@ def test_security_hardening_headers_rate_limit_and_prod_check(client, monkeypatc
         assert prefix in nginx_conf
     js = (Path(__file__).resolve().parents[2] / "frontend" / "api-mode.js").read_text(encoding="utf-8")
     assert "demo123" not in js and "loginPw" in js
+
+
+def test_role_guide_and_permissions_exact_match():
+    """Verify PM/NAVV/VP/guideFor match backend PERMS 1-to-1 with zero unauthorized or missing entries."""
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from app import security
+
+    js_path = Path(__file__).resolve().parents[2] / "frontend" / "api-mode.js"
+    js = js_path.read_text(encoding="utf-8")
+
+    # 1. Extra telemetry & separate guide ribbon must be removed; single ? Feature Guide remains
+    assert "All Features Guide" not in js
+    assert "Orchestration:" not in js
+    assert "? Feature Guide" in js
+
+    # 2. Verify PM matrix in api-mode.js equals backend PERMS
+    pm_rows = re.findall(r"\['[^']+',\s*'([^']+)',\s*([01]),\s*([01]),\s*([01])\]", js)
+    assert len(pm_rows) == 10
+    fe_perms = {
+        "manager": {perm for perm, m, _, _ in pm_rows if m == "1"},
+        "staff": {perm for perm, _, s, _ in pm_rows if s == "1"},
+        "finance": {perm for perm, _, _, f in pm_rows if f == "1"},
+    }
+    assert fe_perms == security.PERMS
+
+    # 3. Verify NAVV & VP route permission mappings match
+    navv = re.findall(r"\['([a-z]+)',\s*'([^']+)',\s*'([a-z]+)'\]", js.split("const NAVV = [", 1)[1].split("];", 1)[0])
+    assert len(navv) == 13
+    for k, _, perm in navv:
+        assert f"{k}: '{perm}'" in js or f"  {k}: '{perm}'" in js
+
+    # 4. Run actual api-mode.js in Node.js if available and check guide output for all 3 roles
+    if shutil.which("node"):
+        probe = r"""
+const fs = require('fs');
+const code = fs.readFileSync(process.argv[1], 'utf8');
+const els = {
+  main: { innerHTML: '' },
+  nav: { innerHTML: '' },
+  loginPw: { value: 'demo123', focus() {} },
+};
+const appEl = { style: {} };
+const asideEl = { style: {} };
+const roleEl = { innerHTML: '' };
+global.document = {
+  getElementById: (id) => els[id] || null,
+  querySelector: (s) => s === '.app' ? appEl : s === 'aside' ? asideEl : s === '.role' ? roleEl : null,
+  querySelectorAll: () => [],
+  createElement: () => ({ className: '', textContent: '', remove() {} }),
+  body: { appendChild() {} },
+};
+const payloads = {
+  mgr: { access_token: 't1', role_name: 'manager', name: 'Karthika', branch: null },
+  staff: { access_token: 't2', role_name: 'staff', name: 'Ravi', branch: 'Delhi' },
+  fin: { access_token: 't3', role_name: 'finance', name: 'Meera', branch: null },
+};
+let curUser = 'mgr';
+global.fetch = async (url) => {
+  if (url.endsWith('/auth/login')) return { ok: true, json: async () => payloads[curUser] };
+  if (url.endsWith('/snapshot')) return { ok: true, json: async () => ({ branches: ['Bengaluru','Chennai','Hyderabad','Delhi'], products: [{name:'Headphones',category:'Audio',unit_cost:500,mrp:999}], inventory: [{product:'Headphones',branch:'Delhi',stock:10,pending:0,forecast:20,need:12,spare:0}], events: [], proposals: [], transfers: [] }) };
+  if (url.endsWith('/costs')) return { ok: true, json: async () => ({ executed_spend:0, saved:0, pending_projected:0, transfer_share:0, actions:[] }) };
+  if (url.endsWith('/audit')) return { ok: true, json: async () => [] };
+  if (url.endsWith('/assistant/history')) return { ok: true, json: async () => ({ messages: [] }) };
+  if (url.endsWith('/ai/status')) return { ok: true, json: async () => ({ orchestration:{engine:'langgraph'}, rag:{backend:'chroma',chunks:19}, llm:{provider:'none'}, dataset:{total_sales_rows:9360} }) };
+  if (url.endsWith('/dataset/summary')) return { ok: true, json: async () => ({ ready:true, total_sales_rows:9360, branches:4, products:6, suppliers:3, date_range:{start:'2025-01-01',end:'2026-01-01'}, files:{} }) };
+  return { ok: true, json: async () => ({}) };
+};
+global.window = global;
+global.API_URL = 'http://127.0.0.1:8000';
+eval(code);
+(async () => {
+  const out = {};
+  for (const r of ['mgr', 'staff', 'fin']) {
+    curUser = r;
+    await global.signin(r);
+    const navKeys = [...els.nav.innerHTML.matchAll(/onclick="go\('([^']+)'\)"/g)].map(m => m[1]);
+    const collapsed = els.main.innerHTML.split('<div class="top">')[0];
+    global.toggleGuide();
+    const expanded = els.main.innerHTML.split('<div class="top">')[0];
+    const guideKeys = [...expanded.matchAll(/onclick="go\('([^']+)'\)"/g)].map(m => m[1]);
+    const guideTitles = [...expanded.matchAll(/margin-bottom:4px"><b>([^<]+)<\/b>/g)].map(m => m[1]);
+    out[r] = { navKeys, guideKeys, guideTitles, collapsedHasGrid: collapsed.includes('grid g3'), expanded, collapsed };
+    global.signout();
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+        proc = subprocess.run(["node", "-e", probe, str(js_path)], capture_output=True, text=True, check=True)
+        import json
+        res = json.loads(proc.stdout.strip().splitlines()[-1])
+
+        assert res["mgr"]["navKeys"] == res["mgr"]["guideKeys"]
+        assert len(res["mgr"]["guideTitles"]) == 13
+        assert res["staff"]["navKeys"] == res["staff"]["guideKeys"]
+        assert res["staff"]["guideTitles"] == [
+            "Dashboard", "Forecast", "What-If Simulator", "Stock entry",
+            "Branch plans", "Transfers and orders", "AI assistant", "Roles and access", "How it works"
+        ]
+        assert res["fin"]["navKeys"] == res["fin"]["guideKeys"]
+        assert res["fin"]["guideTitles"] == [
+            "Dashboard", "Forecast", "What-If Simulator", "Recommendations",
+            "Transfers and orders", "Cost audit", "Evaluations", "AI assistant",
+            "Roles and access", "How it works", "Audit log"
+        ]
+        for r in ("mgr", "staff", "fin"):
+            assert "Orchestration:" not in res[r]["collapsed"]
+            assert "All Features Guide" not in res[r]["collapsed"]
+            assert not res[r]["collapsedHasGrid"]
+            assert res[r]["collapsed"].count('class="card"') == 1
+        # Ensure zero cost/admin/action leakage in staff guide and zero write-page leakage in finance guide
+        staff_banner = res["staff"]["expanded"]
+        assert "Cost audit" not in staff_banner and "Audit log" not in staff_banner
+        assert "Data &amp; Policies" not in staff_banner and "Evaluations" not in staff_banner
+        assert not re.search(r"\b(spend|approve|retrain|upload)\b", staff_banner, re.I)
+
+        fin_banner = res["fin"]["expanded"]
+        assert "Stock entry" not in fin_banner and "Data &amp; Policies" not in fin_banner
+        assert not re.search(r"\b(save count|mark received|run the agent|retrain)\b", fin_banner, re.I)

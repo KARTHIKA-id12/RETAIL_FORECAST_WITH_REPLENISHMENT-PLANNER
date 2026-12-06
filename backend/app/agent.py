@@ -110,14 +110,22 @@ def build_nodes(db):
             if strict else ""
         )
         props, by_llm = [], 0
-        for p in s.get("proposals", []):
+        for idx, p in enumerate(s.get("proposals", [])):
             key = f"{p['product']}|{p['type']}|{p['from_branch']}|{p['to_branch']}"
             docs = s.get("policy_docs", {}).get(key, [])
             srcs = sorted({d["source"] for d in docs})
             policy_ctx = " ".join(d["text"] for d in docs)[:350]
             base_reason = p.get("base_reason") or p["reason"]
             facts = f"{base_reason} Policy excerpts: {policy_ctx}" if policy_ctx else base_reason
-            written, ok = llm.synthesize("Explain this replenishment proposal clearly to a manager.", facts, system_prompt=sys_prompt)
+            written, ok = (None, False)
+            if idx < 2:
+                written, ok = llm.synthesize(
+                    "Explain this replenishment proposal clearly to a manager.",
+                    facts,
+                    system_prompt=sys_prompt,
+                    max_tokens=75,
+                    retry_on_ungrounded=strict,
+                )
             if ok and written:
                 by_llm += 1
             reason_text = (written if ok and written else base_reason) + (f" Policy basis: {', '.join(srcs)}." if srcs else "")
@@ -136,6 +144,8 @@ def build_nodes(db):
             "Summarize this replenishment run for the Operations Manager in two concise sentences.",
             exec_facts,
             system_prompt=sys_prompt,
+            max_tokens=75,
+            retry_on_ungrounded=strict,
         )
         summary_text = mask_pii(exec_written if exec_ok and exec_written else exec_facts)
         who = f"{llm.C.LLM_MODEL.split('/')[-1]} wrote {by_llm}/{len(props)}" if by_llm else "deterministic policy synthesis"

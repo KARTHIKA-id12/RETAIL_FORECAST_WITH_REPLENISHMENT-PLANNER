@@ -5,8 +5,8 @@ from sqlalchemy import (Boolean, Column, Date, DateTime, Float, Integer, String,
 from sqlalchemy.orm import declarative_base, sessionmaker
 from .config import DATABASE_URL
 
-_kw = {"connect_args": {"check_same_thread": False}} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, **_kw)
+_kw = {"connect_args": {"check_same_thread": False, "timeout": 30}} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=20, max_overflow=30, **_kw)
 SessionLocal = sessionmaker(bind=engine, autoflush=False)
 Base = declarative_base()
 now = lambda: dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
